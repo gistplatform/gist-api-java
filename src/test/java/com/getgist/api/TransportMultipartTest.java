@@ -30,8 +30,10 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 /** Multipart upload encoding, defaults and retry boundaries. */
+@ExtendWith(ExecutedCaseTracker.class)
 class TransportMultipartTest {
   private static final Pattern BOUNDARY =
       Pattern.compile("^multipart/form-data; boundary=(GistAPI-[0-9a-f]{32})$");

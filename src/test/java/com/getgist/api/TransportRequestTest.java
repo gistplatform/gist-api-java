@@ -33,9 +33,12 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 /** Request encoding, headers, path/query, JSON bodies, redirects and cookies through WireMock. */
+@ExtendWith(ExecutedCaseTracker.class)
 class TransportRequestTest {
   private static WireMockServer server;
 
@@ -65,6 +68,7 @@ class TransportRequestTest {
     return future.get(5, TimeUnit.SECONDS);
   }
 
+  @Tag("CORE-093")
   @Test
   void rawHeadersHaveSingleAuthAcceptUserAgentAndNoContentTypeOnBodylessGet() throws Exception {
     TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
@@ -91,6 +95,9 @@ class TransportRequestTest {
     }
   }
 
+  @Tag("CORE-096")
+  @Tag("CORE-095")
+  @Tag("CORE-094")
   @Test
   void pathPrefixAndQueryEncodingMatchContract() throws Exception {
     TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
@@ -124,6 +131,9 @@ class TransportRequestTest {
     }
   }
 
+  @Tag("CORE-099")
+  @Tag("CORE-098")
+  @Tag("CORE-097")
   @Test
   void jsonBodiesAndContentTypeRulesForPostPatchDelete() throws Exception {
     server.stubFor(post(urlEqualTo("/contacts"))
@@ -175,6 +185,7 @@ class TransportRequestTest {
     }
   }
 
+  @Tag("CORE-100")
   @Test
   void emptyWhitespaceNonObjectAndMissingEnvelopeBodiesArePreserved() throws Exception {
     server.stubFor(get(urlEqualTo("/empty"))
@@ -224,6 +235,7 @@ class TransportRequestTest {
     }
   }
 
+  @Tag("CORE-101")
   @Test
   void invalidJsonRaisesPlainApiErrorWithoutRetry() throws Exception {
     server.stubFor(get(urlEqualTo("/html"))
@@ -324,6 +336,7 @@ class TransportRequestTest {
     }
   }
 
+  @Tag("CORE-123")
   @Test
   void invalidUtf8InBinarySuccessBodyIsScrubbed() throws Exception {
     byte[] prefix = "{\"teams\":[{\"name\":\"a".getBytes(StandardCharsets.US_ASCII);

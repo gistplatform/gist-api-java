@@ -1,7 +1,9 @@
 package com.getgist.api;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.ConnectException;
 import java.net.NoRouteToHostException;
 import java.net.SocketAddress;
@@ -23,7 +25,10 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadFactory;
@@ -33,6 +38,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.DoubleSupplier;
+import java.util.zip.GZIPInputStream;
+import java.util.zip.InflaterInputStream;
 import javax.net.ssl.SSLHandshakeException;
 import org.apache.hc.client5.http.ConnectTimeoutException;
 import org.apache.hc.client5.http.HttpHostConnectException;
@@ -100,6 +107,7 @@ final class Transport implements AutoCloseable {
   private final ClientConfig config;
   private final Hooks hooks;
   private final ScheduledThreadPoolExecutor ownedScheduler;
+  private final ExecutorService completionExecutor;
   private final AtomicBoolean closed = new AtomicBoolean(false);
   private final Set<OperationFuture<?>> activeOperations = ConcurrentHashMap.newKeySet();
   private final Object clientLock = new Object();
@@ -123,6 +131,8 @@ final class Transport implements AutoCloseable {
       throw new IllegalArgumentException("config is required");
     }
     this.config = config;
+    this.completionExecutor =
+        Executors.newCachedThreadPool(daemonThreadFactory("gist-api-complete-"));
     if (hooks == null) {
       ScheduledThreadPoolExecutor scheduler =
           new ScheduledThreadPoolExecutor(1, daemonThreadFactory("gist-api-retry-"));
@@ -277,6 +287,7 @@ final class Transport implements AutoCloseable {
     if (ownedScheduler != null) {
       ownedScheduler.shutdownNow();
     }
+    completionExecutor.shutdownNow();
   }
 
   @Override
@@ -308,6 +319,7 @@ final class Transport implements AutoCloseable {
     RequestConfig requestConfig = RequestConfig.custom()
         .setResponseTimeout(Timeout.of(config.readTimeout()))
         .setRedirectsEnabled(false)
+        .setContentCompressionEnabled(false)
         .setConnectionRequestTimeout(Timeout.of(config.openTimeout()))
         .build();
     ConnectionConfig connectionConfig = ConnectionConfig.custom()
@@ -349,7 +361,7 @@ final class Transport implements AutoCloseable {
       return;
     }
     if (closed.get()) {
-      result.completeExceptionally(new IllegalStateException("Transport is closed"));
+      completeLater(result, null, new IllegalStateException("Transport is closed"));
       return;
     }
     AsyncRequestProducer producer;
@@ -365,7 +377,7 @@ final class Transport implements AutoCloseable {
       }
       producer = new BasicRequestProducer(apacheRequest, entity);
     } catch (RuntimeException e) {
-      result.completeExceptionally(e);
+      completeLater(result, null, e);
       return;
     }
 
@@ -373,7 +385,7 @@ final class Transport implements AutoCloseable {
     try {
       httpClient = ensureClient();
     } catch (RuntimeException e) {
-      result.completeExceptionally(e);
+      completeLater(result, null, e);
       return;
     }
 
@@ -414,7 +426,7 @@ final class Transport implements AutoCloseable {
               if (result.isCancelled()) {
                 return;
               }
-              result.completeExceptionally(new CancellationException("Request cancelled"));
+              completeLater(result, null, new CancellationException("Request cancelled"));
             }
           });
     } catch (RuntimeException e) {
@@ -438,22 +450,58 @@ final class Transport implements AutoCloseable {
       OperationFuture<JsonNode> result) {
     int status = response.getCode();
     Map<String, List<String>> headers = responseHeaders(response);
-    byte[] rawBytes = response.getBodyBytes();
+    byte[] rawBytes;
+    try {
+      rawBytes = decodeBody(response.getBodyBytes(), contentEncoding(response));
+    } catch (IOException e) {
+      handleFailure(e, request, attemptIndex, result);
+      return;
+    }
     String bodyText = TextScrubber.decodeUtf8(rawBytes);
     if (status >= 200 && status <= 299) {
-      try {
-        JsonNode parsed = parseSuccessBody(status, headers, bodyText, request.expectedKey());
-        result.complete(parsed);
-      } catch (RuntimeException e) {
-        result.completeExceptionally(e);
-      }
+      completeResponseLater(result, status, headers, bodyText, request);
       return;
     }
     ApiError error = ApiError.fromResponse(status, headers, bodyText);
     if (shouldRetry(request, error, FailurePhase.NONE, attemptIndex)) {
       scheduleRetry(request, attemptIndex, retryDelay(error, attemptIndex), result);
     } else {
-      result.completeExceptionally(error);
+      completeLater(result, null, error);
+    }
+  }
+
+
+  private static String contentEncoding(SimpleHttpResponse response) {
+    Header[] rawHeaders = response.getHeaders();
+    if (rawHeaders == null) {
+      return null;
+    }
+    for (Header header : rawHeaders) {
+      if (header.getName().equalsIgnoreCase("Content-Encoding")) {
+        return header.getValue();
+      }
+    }
+    return null;
+  }
+
+  private static byte[] decodeBody(byte[] rawBytes, String encoding) throws IOException {
+    if (rawBytes == null) {
+      return null;
+    }
+    if (encoding == null || encoding.trim().isEmpty()) {
+      return rawBytes;
+    }
+    String normalized = encoding.trim().toLowerCase(Locale.ROOT);
+    InputStream input = new ByteArrayInputStream(rawBytes);
+    if ("gzip".equals(normalized) || "x-gzip".equals(normalized)) {
+      input = new GZIPInputStream(input);
+    } else if ("deflate".equals(normalized)) {
+      input = new InflaterInputStream(input);
+    } else {
+      return rawBytes;
+    }
+    try (InputStream stream = input) {
+      return stream.readAllBytes();
     }
   }
 
@@ -468,7 +516,59 @@ final class Transport implements AutoCloseable {
     if (shouldRetry(request, error, phase, attemptIndex)) {
       scheduleRetry(request, attemptIndex, retryDelay(error, attemptIndex), result);
     } else {
-      result.completeExceptionally(error);
+      completeLater(result, null, error);
+    }
+  }
+
+  private void completeResponseLater(
+      OperationFuture<JsonNode> result,
+      int status,
+      Map<String, List<String>> headers,
+      String bodyText,
+      Request request) {
+    if (result.isDone()) {
+      return;
+    }
+    try {
+      completionExecutor.execute(() -> {
+        if (result.isDone()) {
+          return;
+        }
+        try {
+          JsonNode parsed = parseSuccessBody(
+              status, headers, bodyText, request.expectedKey());
+          result.complete(parsed);
+        } catch (RuntimeException e) {
+          result.completeExceptionally(e);
+        }
+      });
+    } catch (RejectedExecutionException e) {
+      if (!result.isCancelled()) {
+        result.completeExceptionally(new IllegalStateException("Transport is closed"));
+      }
+    }
+  }
+
+  private void completeLater(
+      OperationFuture<JsonNode> result, JsonNode value, Throwable error) {
+    if (result.isDone()) {
+      return;
+    }
+    try {
+      completionExecutor.execute(() -> {
+        if (result.isDone()) {
+          return;
+        }
+        if (error != null) {
+          result.completeExceptionally(error);
+        } else {
+          result.complete(value);
+        }
+      });
+    } catch (RejectedExecutionException e) {
+      if (!result.isCancelled()) {
+        result.completeExceptionally(new IllegalStateException("Transport is closed"));
+      }
     }
   }
 
@@ -598,13 +698,13 @@ final class Transport implements AutoCloseable {
         try {
           uri = config.buildUri(request.pathAndQuery());
         } catch (RuntimeException e) {
-          result.completeExceptionally(e);
+          completeLater(result, null, e);
           return;
         }
         startAttempt(request, uri, nextAttempt, result);
       });
     } catch (RuntimeException e) {
-      result.completeExceptionally(e);
+      completeLater(result, null, e);
       return;
     }
     result.setTimer(handle);

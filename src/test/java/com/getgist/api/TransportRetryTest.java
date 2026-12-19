@@ -34,9 +34,12 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 /** Deterministic retry budget, delay, reset-time and jitter tests. */
+@ExtendWith(ExecutedCaseTracker.class)
 class TransportRetryTest {
   private static final long FIXED_EPOCH = 1_800_000_000L;
   private static final Clock FIXED_CLOCK =
@@ -82,6 +85,7 @@ class TransportRetryTest {
     return async ? awaitJson(transport.requestAsync(request)) : transport.request(request);
   }
 
+  @Tag("CORE-106")
   @Test
   void allHttpMethodsRetry429WithSameRequest() throws Exception {
     for (boolean async : new boolean[] {false, true}) {
@@ -131,6 +135,10 @@ class TransportRetryTest {
     }
   }
 
+  @Tag("CORE-111")
+  @Tag("CORE-109")
+  @Tag("CORE-108")
+  @Tag("CORE-107")
   @Test
   void rateLimitDelaysHonorFutureCapPastInvalidEqualAndAbsentReset() throws Exception {
     for (boolean async : new boolean[] {false, true}) {
@@ -198,6 +206,7 @@ class TransportRetryTest {
     }
   }
 
+  @Tag("CORE-110")
   @Test
   void non429BackoffCapsAtTenSecondsAndJitterStaysBounded() throws Exception {
     int closedPort;
@@ -257,6 +266,9 @@ class TransportRetryTest {
     assertTrue(upperPause.delays.get(0).compareTo(Duration.ofMillis(625)) <= 0);
   }
 
+  @Tag("CORE-129")
+  @Tag("CORE-113")
+  @Tag("CORE-112")
   @Test
   void getRetries502503504ButNot500() throws Exception {
     for (boolean async : new boolean[] {false, true}) {
@@ -297,6 +309,7 @@ class TransportRetryTest {
     }
   }
 
+  @Tag("CORE-114")
   @Test
   void writesDoNotRetry502503504() throws Exception {
     for (boolean async : new boolean[] {false, true}) {
@@ -335,6 +348,7 @@ class TransportRetryTest {
     }
   }
 
+  @Tag("CORE-126")
   @Test
   void maxRetriesZeroNeverRetriesOrPauses() throws Exception {
     for (boolean async : new boolean[] {false, true}) {
@@ -405,6 +419,7 @@ class TransportRetryTest {
     server.verify(2, getRequestedFor(urlEqualTo("/production-retry")));
   }
 
+  @Tag("CORE-127")
   @Test
   void exhaustedRetriesRaiseLastFailureAfterMaxRetriesPlusOneRequests() throws Exception {
     for (boolean async : new boolean[] {false, true}) {

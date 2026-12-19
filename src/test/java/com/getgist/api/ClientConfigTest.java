@@ -10,9 +10,12 @@ import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.List;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 /** Client configuration, token normalisation, redaction and request encoding helpers. */
+@ExtendWith(ExecutedCaseTracker.class)
 class ClientConfigTest {
 
   @Test
@@ -156,6 +159,7 @@ class ClientConfigTest {
     assertEquals(Duration.ofMillis(250), seconds.readTimeout());
   }
 
+  @Tag("CORE-092")
   @Test
   void tokenIsRedactedFromRepresentationsAndNoPublicTokenReaderExists() throws Exception {
     String token = "super-secret-token-123";

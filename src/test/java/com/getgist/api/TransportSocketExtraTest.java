@@ -15,9 +15,12 @@ import java.time.Duration;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.SSLHandshakeException;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 /** Additional socket-boundary coverage for the real Apache HttpClient 5 transport. */
+@ExtendWith(ExecutedCaseTracker.class)
 class TransportSocketExtraTest {
 
   private static Transport transport(
@@ -215,6 +218,7 @@ class TransportSocketExtraTest {
     }
   }
 
+  @Tag("CORE-118")
   @Test
   void tlsRefusalIsNeverRetriedForGet() throws Exception {
     for (boolean async : new boolean[] {false, true}) {

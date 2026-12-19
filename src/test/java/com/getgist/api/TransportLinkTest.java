@@ -24,9 +24,12 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 /** Package-private pagination link seam: configured origin, base path and hostile links. */
+@ExtendWith(ExecutedCaseTracker.class)
 class TransportLinkTest {
   private static WireMockServer server;
 
@@ -47,6 +50,7 @@ class TransportLinkTest {
     server.resetAll();
   }
 
+  @Tag("CORE-104")
   @Test
   void foreignAndRelativeLinksUseConfiguredOriginAndBasePathOnce() throws Exception {
     server.stubFor(get(urlEqualTo("/api/teams?page=2"))
@@ -66,6 +70,7 @@ class TransportLinkTest {
     server.verify(0, getRequestedFor(urlEqualTo("/evil")));
   }
 
+  @Tag("CORE-105")
   @Test
   void postSearchLinksRepostOriginalBodyAndMarker() throws Exception {
     server.stubFor(post(urlEqualTo("/conversations/search?page=2"))

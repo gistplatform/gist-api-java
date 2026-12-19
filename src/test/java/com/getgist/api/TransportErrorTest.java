@@ -27,9 +27,12 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 /** Error hierarchy, message precedence, status mapping, headers and HTTP-200 error bodies. */
+@ExtendWith(ExecutedCaseTracker.class)
 class TransportErrorTest {
   private static WireMockServer server;
 
@@ -63,6 +66,8 @@ class TransportErrorTest {
     }
   }
 
+  @Tag("CORE-043")
+  @Tag("CORE-042")
   @Test
   void statusMappingCoversDocumentedAndOtherStatuses() throws Exception {
     Map<Integer, Class<? extends ApiError>> mappings = new LinkedHashMap<>();
@@ -125,6 +130,12 @@ class TransportErrorTest {
     }
   }
 
+  @Tag("CORE-058")
+  @Tag("CORE-054")
+  @Tag("CORE-050")
+  @Tag("CORE-047")
+  @Tag("CORE-046")
+  @Tag("CORE-045")
   @Test
   void messagePrecedenceMatchesAllDocumentedExamples() throws Exception {
     List<Case> cases = List.of(
@@ -169,6 +180,7 @@ class TransportErrorTest {
     }
   }
 
+  @Tag("CORE-048")
   @Test
   void nonJsonAndEmptyErrorBodiesKeepRawBodyAndFallbackMessage() throws Exception {
     server.stubFor(get(urlEqualTo("/empty-401"))
@@ -322,6 +334,8 @@ class TransportErrorTest {
     server.verify(2, getRequestedFor(urlEqualTo("/err-no-marker")));
   }
 
+  @Tag("CORE-055")
+  @Tag("CORE-052")
   @Test
   void invalidUtf8InErrorBodiesAndDirectApiErrorConstruction() throws Exception {
     byte[] prefix = "{\"errors\":[{\"code\":\"x\",\"message\":\"bad ".getBytes(StandardCharsets.UTF_8);
@@ -366,6 +380,8 @@ class TransportErrorTest {
     assertNull(minimal.getCode());
   }
 
+  @Tag("CORE-060")
+  @Tag("CORE-059")
   @Test
   void rateLimitErrorExposesLimitAndResetMetadata() throws Exception {
     server.stubFor(get(urlEqualTo("/limit"))

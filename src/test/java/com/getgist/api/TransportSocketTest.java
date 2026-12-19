@@ -15,13 +15,16 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.TestMethodOrder;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 /**
  * Socket-level contract tests for the real SDK transport, adapted from the JDK HttpClient
  * reproducers. They assert exact wire connection counts and independent connect/read timeouts.
  */
 @TestMethodOrder(MethodOrderer.MethodName.class)
+@ExtendWith(ExecutedCaseTracker.class)
 class TransportSocketTest {
 
   private static final class RecordingPause implements Transport.Pause {
@@ -92,6 +95,7 @@ class TransportSocketTest {
     }
   }
 
+  @Tag("CORE-131")
   @Test
   void deleteLostResponseMakesExactlyOneConnection() throws Exception {
     RecordingPause pause = new RecordingPause();
@@ -132,6 +136,7 @@ class TransportSocketTest {
     }
   }
 
+  @Tag("CORE-132")
   @Test
   void getLostResponseWithTwoRetriesMakesExactlyThreeConnections() throws Exception {
     RecordingPause pause = new RecordingPause();
@@ -154,6 +159,7 @@ class TransportSocketTest {
     }
   }
 
+  @Tag("CORE-120")
   @Test
   void postLostResponseMakesExactlyOneConnectionEvenWithRetriesConfigured() throws Exception {
     RecordingPause pause = new RecordingPause();

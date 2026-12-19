@@ -41,6 +41,21 @@ final class TestSupport {
     return new Transport(config, new Transport.Hooks(clock, () -> jitter, pause));
   }
 
+  static Transport.Hooks hooks(RecordingPause pause) {
+    return new Transport.Hooks(Clock.systemUTC(), () -> 0.0, pause);
+  }
+
+  static GistClient.Builder clientBuilder(
+      String baseUrl, int maxRetries, RecordingPause pause) {
+    return GistClient.builder()
+        .accessToken(TOKEN)
+        .baseUrl(baseUrl)
+        .openTimeout(Duration.ofSeconds(2))
+        .readTimeout(Duration.ofSeconds(2))
+        .maxRetries(maxRetries)
+        .hooks(hooks(pause));
+  }
+
   static Map<String, Object> map(Object... keyValues) {
     if (keyValues.length % 2 != 0) {
       throw new IllegalArgumentException("map requires key/value pairs");

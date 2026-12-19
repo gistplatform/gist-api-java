@@ -28,8 +28,10 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
 /** Async parity, cancellation, concurrency isolation and deterministic resource cleanup. */
+@ExtendWith(ExecutedCaseTracker.class)
 class TransportLifecycleTest {
   private static WireMockServer server;
 
