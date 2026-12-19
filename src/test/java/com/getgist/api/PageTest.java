@@ -376,6 +376,20 @@ class PageTest {
   }
 
   @Test
+  void failedPageDoesNotBecomeEndOfIterationOrReplayTheRequest() throws Exception {
+    server.stubFor(get(urlEqualTo("/teams?page=2")).willReturn(aResponse().withStatus(500)));
+    try (Transport transport = TestSupport.transport(
+        TestSupport.config(server.baseUrl(), 0), new TestSupport.RecordingPause())) {
+      Page page = direct(transport,
+          "{\"teams\":[],\"pages\":{\"next\":\"/teams?page=2\"}}", getTemplate());
+      Iterator<JsonNode> iterator = page.autoPagingIterable().iterator();
+      ServerError failure = assertThrows(ServerError.class, iterator::hasNext);
+      org.junit.jupiter.api.Assertions.assertSame(failure, assertThrows(ServerError.class, iterator::next));
+    }
+    server.verify(1, getRequestedFor(urlEqualTo("/teams?page=2")));
+  }
+
+  @Test
   @Tag("CORE-074")
   void automaticIterationStopsWhenNextLinkRepeats() throws Exception {
     server.stubFor(get(urlEqualTo("/teams?page=2"))

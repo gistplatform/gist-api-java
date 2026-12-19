@@ -114,9 +114,13 @@ public final class Page implements Iterable<JsonNode> {
       private Page current = Page.this;
       private int index = 0;
       private boolean finished = false;
+      private RuntimeException failure;
       private final Set<String> fetchedLinks = new HashSet<>();
 
       private void advance() {
+        if (failure != null) {
+          throw failure;
+        }
         while (!finished && index >= current.size()) {
           if (!current.hasNextPage()) {
             finished = true;
@@ -127,7 +131,13 @@ public final class Page implements Iterable<JsonNode> {
             finished = true;
             return;
           }
-          current = current.nextPage();
+          try {
+            current = current.nextPage();
+          } catch (RuntimeException e) {
+            // Keep failure distinct from exhaustion without replaying a POST search.
+            failure = e;
+            throw e;
+          }
           index = 0;
         }
       }
