@@ -743,13 +743,13 @@
       "TeammatesTest::findByFetchesByEmailAndUnwrapsTeammate"
     ],
     "companies.list": [
-      "CompaniesTest::listRejectsSingleRecordLookupFieldsBeforeIo"
+      "CompaniesTest::listRequestsQueryParamsAndReturnsPage"
     ],
     "companies.find": [
       "CompaniesTest::findFetchesByIdAndUnwrapsCompanyEnvelope"
     ],
     "companies.find_by": [
-      "CompaniesTest::findByRaisesNotFoundWhenNoCompanyMatches"
+      "CompaniesTest::findByExternalIdUnwrapsCompany"
     ],
     "companies.create": [
       "CompaniesTest::createPostsAttributesAndUnwrapsCompanyEnvelope"
@@ -830,13 +830,13 @@
       "StagesTest::deleteDeletesStageByIdAndUnwrapsEnvelope"
     ],
     "deals.list": [
-      "DealsTest::listRejectsExternalIdLookupBeforeIo"
+      "DealsTest::listRequestsFilterParamsAndReturnsPage"
     ],
     "deals.find": [
       "DealsTest::findFetchesDealByIdAndUnwrapsEnvelope"
     ],
     "deals.find_by": [
-      "DealsTest::findByRaisesNotFoundWhenNoDealMatches"
+      "DealsTest::findByExternalIdFetchesAndUnwrapsDeal"
     ],
     "deals.create": [
       "DealsTest::createPostsAttributesAndUnwrapsDealEnvelope"
