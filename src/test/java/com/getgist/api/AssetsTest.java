@@ -18,6 +18,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
 import java.io.ByteArrayInputStream;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -222,6 +223,29 @@ class AssetsTest {
       assertFalse(stream.closed);
       assertEquals(5, stream.position());
       assertEquals(-1, stream.read());
+    }
+  }
+
+  @Test
+  @Tag("RES-018")
+  void uploadLeavesOpenFileAtEndAndUsesSuppliedBasename() throws Exception {
+    Path file = tempDir.resolve("report-open.txt");
+    Files.writeString(file, "abc");
+    String name = file.getFileName().toString();
+    for (boolean async : new boolean[] {false, true}) {
+      server.resetAll();
+      stubUpload();
+      try (GistClient client = client();
+          FileInputStream stream = new FileInputStream(file.toFile())) {
+        assertAsset(async
+            ? await(client.assets().uploadAsync(stream, name))
+            : client.assets().upload(stream, name));
+        assertTrue(stream.getChannel().isOpen());
+        assertEquals(3L, stream.getChannel().position());
+        String body = bodyText(singlePost());
+        assertTrue(body.contains("filename=\"" + name + "\""));
+        assertTrue(body.contains("\r\n\r\nabc\r\n"));
+      }
     }
   }
 
