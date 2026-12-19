@@ -7,7 +7,6 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -23,14 +22,20 @@ public final class ConsumerCheck {
   }
 
   public static void main(String[] args) throws Exception {
+    String expectedAgent = "gist-api-java/" + System.getProperty("gist.version")
+        + " java/" + System.getProperty("java.version");
+    AtomicInteger matchingAgents = new AtomicInteger();
     AtomicInteger contactGets = new AtomicInteger();
     AtomicInteger pageOneGets = new AtomicInteger();
     AtomicInteger pageTwoGets = new AtomicInteger();
 
     HttpServer server = HttpServer.create(
-        new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        new InetSocketAddress("127.0.0.1", 0), 0);
     server.createContext("/contacts/123", exchange -> {
       contactGets.incrementAndGet();
+      if (expectedAgent.equals(exchange.getRequestHeaders().getFirst("User-Agent"))) {
+        matchingAgents.incrementAndGet();
+      }
       respond(exchange, 200,
           "{\"contact\":{\"id\":123,\"email\":\"loopback@example.com\"}}");
     });
@@ -61,6 +66,7 @@ public final class ConsumerCheck {
         requireContactId(client.contacts().find(123), "find");
         requireContactId(
             client.contacts().findAsync(123).get(5, TimeUnit.SECONDS), "findAsync");
+        check(matchingAgents.get() == 2, "expected both requests to send " + expectedAgent);
         check(contactGets.get() == 2,
             "expected two GET /contacts/123 requests, got " + contactGets.get());
 

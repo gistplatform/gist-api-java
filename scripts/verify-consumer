@@ -120,6 +120,10 @@ for doc in README.md CHANGELOG.md; do
   fi
 done
 
+unzip -p "$MAIN_JAR" com/getgist/api/version.properties > "$TMP_DIR/version.properties"
+grep -Fxq "version=$VERSION" "$TMP_DIR/version.properties" ||
+  fail "packaged SDK version does not match the installed artifact"
+
 echo "==> Checking sources JAR contents"
 jar_entries "$SOURCES_JAR" >"$TMP_DIR/sources-entries.txt"
 for required in \

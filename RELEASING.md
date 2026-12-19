@@ -8,7 +8,7 @@ Releases publish `com.getgist:gist-api` to Maven Central through the Central Por
 - Central Portal namespace ownership for `com.getgist` is verified.
 - A Central Portal user token exists (generate it at <https://central.sonatype.com/usertoken>).
 - A release GPG key exists, its public key is distributed to a Central keyserver (`keyserver.ubuntu.com`, `keys.openpgp.org`, or `pgp.mit.edu`), the private key is ASCII-armored, and the primary key is the signing key. The key has not expired.
-- A protected GitHub Actions environment named `release` exists. Restrict its deployment branches/tags to `v*`, require reviewer approval if desired, and add these environment secrets:
+- A protected GitHub Actions environment named `release` exists. Restrict deployments to `v*` tags. Configure owner approval through environment reviewers or a tag ruleset that restricts release tag creation to the owner. Add these environment secrets:
 
 | Secret | Value |
 | --- | --- |
@@ -79,8 +79,8 @@ The main JAR contains only `com/getgist/api` classes and the version resource pl
 
    - `guard`: requires the tag commit to be on `main`; parses `pom.xml` directly and requires coordinates `com.getgist:gist-api`, a stable semantic version, and tag exactly `v<version>`; requires `version.properties` placeholder, non-empty `LICENSE` and `README.md`; requires exactly one `## <version> (YYYY-MM-DD)` section in `CHANGELOG.md` with a valid date and non-empty body; writes the section to the release-notes artifact.
    - `verify`: runs `mvn --batch-mode --no-transfer-progress clean verify` on Java 11, 17, 21, and 25. Tests, parity and packaging must pass on every JDK.
-   - `consumer`: runs `scripts/verify-consumer` on Java 11.
-   - `publish`: requires all previous jobs and uses the protected `release` environment. It imports the GPG key, generates Maven `settings.xml` credentials for server id `central`, then runs `mvn --batch-mode --no-transfer-progress -Prelease deploy`. The `release` profile binds `maven-gpg-plugin` 3.2.8 at `verify` to sign the POM, main JAR, sources JAR and Javadoc JAR, then `central-publishing-maven-plugin` 0.12.0 uploads a checksummed bundle to the Central Portal with `autoPublish=true` and `waitUntil=published` and waits for validation and publication. The deploy run executes tests and parity again before signing.
+   - `consumer`: runs `scripts/verify-consumer` on Java 11 and 17.
+   - `publish`: requires all previous jobs and uses the protected `release` environment. It imports the GPG key, generates Maven `settings.xml` credentials for server id `central`, then runs `mvn --batch-mode --no-transfer-progress -Prelease -DskipTests deploy`. The `release` profile binds `maven-gpg-plugin` 3.2.8 at `verify` to sign the POM, main JAR, sources JAR and Javadoc JAR, then `central-publishing-maven-plugin` 0.12.0 uploads a checksummed bundle to the Central Portal with `autoPublish=true` and `waitUntil=published` and waits for validation and publication. The commit has already passed the test matrix and both clean consumers. The publish job rebuilds on JDK 17 and skips tests and parity to keep credentials out of test processes.
    - `github-release`: after successful publication, creates the GitHub release from the changelog notes.
 
    Ordinary builds and pull requests never trigger deployment; only a `v*` tag reaches the `publish` job.
@@ -88,3 +88,5 @@ The main JAR contains only `com/getgist/api` classes and the version resource pl
 ## After publication
 
 Wait for Central publication to finish, then resolve `com.getgist:gist-api:<version>` from Maven Central in a fresh consumer project (not the isolated local repository) and repeat the sync/async and two-page checks. Verify the POM, main JAR, `-sources.jar`, `-javadoc.jar`, checksums, and `.asc` signatures appear under <https://repo1.maven.org/maven2/com/getgist/gist-api/> and the artifact is visible on Central. Published coordinates and versions are immutable on Maven Central; if a release is wrong after publication, fix forward with a new version rather than moving or reusing the tag.
+
+If Central has already published the version but the GitHub release job failed, verify the published artifacts first. With owner approval, create only the missing GitHub release from the existing tag and changelog. Do not redeploy the same version.

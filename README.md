@@ -6,7 +6,7 @@ Resource methods return Jackson `JsonNode` values: the API's JSON with its outer
 
 ## Installation
 
-The coordinates for 1.0.0 are `com.getgist:gist-api:1.0.0` (package `com.getgist.api`). **1.0.0 has not been published to Maven Central yet.** Until it is published, build and install it from a checkout:
+The coordinates for 1.0.0 are `com.getgist:gist-api:1.0.0` (package `com.getgist.api`). If this version is unavailable on Maven Central, build and install it from a checkout:
 
 ```sh
 mvn clean install
