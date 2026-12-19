@@ -1,0 +1,857 @@
+package com.getgist.api;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import java.io.IOException;
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.SocketAddress;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.UnknownHostException;
+import java.nio.channels.UnresolvedAddressException;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.DoubleSupplier;
+import javax.net.ssl.SSLHandshakeException;
+import org.apache.hc.client5.http.ConnectTimeoutException;
+import org.apache.hc.client5.http.HttpHostConnectException;
+import org.apache.hc.client5.http.async.methods.SimpleHttpResponse;
+import org.apache.hc.client5.http.async.methods.SimpleResponseConsumer;
+import org.apache.hc.client5.http.config.ConnectionConfig;
+import org.apache.hc.client5.http.config.RequestConfig;
+import org.apache.hc.client5.http.impl.async.CloseableHttpAsyncClient;
+import org.apache.hc.client5.http.impl.async.HttpAsyncClients;
+import org.apache.hc.client5.http.impl.nio.PoolingAsyncClientConnectionManager;
+import org.apache.hc.client5.http.impl.nio.PoolingAsyncClientConnectionManagerBuilder;
+import org.apache.hc.client5.http.ssl.DefaultClientTlsStrategy;
+import org.apache.hc.core5.concurrent.FutureCallback;
+import org.apache.hc.core5.http.Header;
+import org.apache.hc.core5.http.HttpHost;
+import org.apache.hc.core5.http.Method;
+import org.apache.hc.core5.http.nio.AsyncEntityProducer;
+import org.apache.hc.core5.http.nio.AsyncRequestProducer;
+import org.apache.hc.core5.http.nio.entity.BasicAsyncEntityProducer;
+import org.apache.hc.core5.http.nio.ssl.TlsStrategy;
+import org.apache.hc.core5.http.nio.support.BasicRequestProducer;
+import org.apache.hc.core5.http.message.BasicHttpRequest;
+import org.apache.hc.core5.http2.HttpVersionPolicy;
+import org.apache.hc.core5.io.CloseMode;
+import org.apache.hc.core5.net.NamedEndpoint;
+import org.apache.hc.core5.reactor.IOReactorConfig;
+import org.apache.hc.core5.reactor.ssl.TransportSecurityLayer;
+import org.apache.hc.core5.util.TimeValue;
+import org.apache.hc.core5.util.Timeout;
+
+/** Shared synchronous and CompletableFuture HTTP transport for the Gist API SDK. */
+final class Transport implements AutoCloseable {
+  private static final int MAX_CAUSE_DEPTH = 32;
+  private static final AtomicInteger THREAD_IDS = new AtomicInteger();
+
+  interface Pause {
+    Handle schedule(Duration delay, Runnable task);
+
+    interface Handle {
+      void cancel();
+    }
+  }
+
+  static final class Hooks {
+    final Clock clock;
+    final DoubleSupplier jitter;
+    final Pause pause;
+
+    Hooks(Clock clock, DoubleSupplier jitter, Pause pause) {
+      if (clock == null) {
+        throw new IllegalArgumentException("clock is required");
+      }
+      if (jitter == null) {
+        throw new IllegalArgumentException("jitter is required");
+      }
+      if (pause == null) {
+        throw new IllegalArgumentException("pause is required");
+      }
+      this.clock = clock;
+      this.jitter = jitter;
+      this.pause = pause;
+    }
+  }
+
+  private final ClientConfig config;
+  private final Hooks hooks;
+  private final ScheduledThreadPoolExecutor ownedScheduler;
+  private final AtomicBoolean closed = new AtomicBoolean(false);
+  private final Set<OperationFuture<?>> activeOperations = ConcurrentHashMap.newKeySet();
+  private final Object clientLock = new Object();
+  private volatile CloseableHttpAsyncClient client;
+
+  Transport(ClientConfig config) {
+    this(config, null);
+  }
+
+  Transport(
+      String accessToken,
+      String baseUrl,
+      Duration openTimeout,
+      Duration readTimeout,
+      int maxRetries) {
+    this(new ClientConfig(accessToken, baseUrl, openTimeout, readTimeout, maxRetries));
+  }
+
+  Transport(ClientConfig config, Hooks hooks) {
+    if (config == null) {
+      throw new IllegalArgumentException("config is required");
+    }
+    this.config = config;
+    if (hooks == null) {
+      ScheduledThreadPoolExecutor scheduler =
+          new ScheduledThreadPoolExecutor(1, daemonThreadFactory("gist-api-retry-"));
+      scheduler.setRemoveOnCancelPolicy(true);
+      this.ownedScheduler = scheduler;
+      this.hooks = new Hooks(
+          Clock.systemUTC(),
+          () -> ThreadLocalRandom.current().nextDouble(),
+          new SchedulerPause(scheduler));
+    } else {
+      this.ownedScheduler = null;
+      this.hooks = hooks;
+    }
+  }
+
+  JsonNode request(Request request) {
+    CompletableFuture<JsonNode> future = requestAsync(request);
+    try {
+      return future.get();
+    } catch (InterruptedException e) {
+      future.cancel(true);
+      Thread.currentThread().interrupt();
+      throw new ConnectionError(e);
+    } catch (ExecutionException e) {
+      Throwable cause = e.getCause();
+      if (cause instanceof RuntimeException) {
+        throw (RuntimeException) cause;
+      }
+      if (cause instanceof java.lang.Error) {
+        throw (java.lang.Error) cause;
+      }
+      throw new ConnectionError(cause);
+    } catch (CancellationException e) {
+      throw new ConnectionError(e);
+    }
+  }
+
+  String resolveLinkPath(String link) {
+    if (link == null) {
+      throw new Error("Invalid pagination link");
+    }
+    URI parsed;
+    try {
+      parsed = new URI(link);
+    } catch (URISyntaxException e) {
+      throw new Error("Invalid pagination link");
+    }
+    String scheme = parsed.getScheme();
+    if (parsed.isOpaque()
+        || (scheme != null
+            && !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https")))) {
+      throw new Error("Invalid pagination link");
+    }
+    if (scheme != null) {
+      String authority = parsed.getRawAuthority();
+      if (authority == null || authority.isEmpty()) {
+        throw new Error("Invalid pagination link");
+      }
+    }
+    String path = parsed.getRawPath();
+    if (path == null) {
+      path = "";
+    }
+    path = stripConfiguredBasePath(path);
+    if (path.isEmpty()) {
+      path = "/";
+    }
+    if (!path.startsWith("/")) {
+      path = "/" + path;
+    }
+    String query = parsed.getRawQuery();
+    if (query != null && !query.isEmpty()) {
+      path = path + "?" + query;
+    }
+    return path;
+  }
+
+  Request followRequest(Request template, String link) {
+    if (template == null) {
+      throw new IllegalArgumentException("request is required");
+    }
+    return template.withPathAndQuery(resolveLinkPath(link));
+  }
+
+  JsonNode followLink(Request template, String link) {
+    return request(followRequest(template, link));
+  }
+
+  CompletableFuture<JsonNode> followLinkAsync(Request template, String link) {
+    return requestAsync(followRequest(template, link));
+  }
+
+  private String stripConfiguredBasePath(String path) {
+    String base = config.basePath();
+    if (base.isEmpty()) {
+      return path;
+    }
+    if (path.startsWith(base + "/")) {
+      return path.substring(base.length());
+    }
+    if (path.equals(base)) {
+      return "/";
+    }
+    return path;
+  }
+
+  CompletableFuture<JsonNode> requestAsync(Request request) {
+    if (request == null) {
+      throw new IllegalArgumentException("request is required");
+    }
+    if (closed.get()) {
+      throw new IllegalStateException("Transport is closed");
+    }
+    URI uri = config.buildUri(request.pathAndQuery());
+    ensureClient();
+    OperationFuture<JsonNode> result = new OperationFuture<>();
+    activeOperations.add(result);
+    result.whenComplete((value, error) -> activeOperations.remove(result));
+    if (closed.get()) {
+      activeOperations.remove(result);
+      result.cancel(true);
+      throw new IllegalStateException("Transport is closed");
+    }
+    startAttempt(request, uri, 0, result);
+    return result;
+  }
+
+  @Override
+  public void close() {
+    if (!closed.compareAndSet(false, true)) {
+      return;
+    }
+    for (OperationFuture<?> operation : activeOperations) {
+      operation.cancel(true);
+    }
+    activeOperations.clear();
+    CloseableHttpAsyncClient current;
+    synchronized (clientLock) {
+      current = client;
+      client = null;
+    }
+    if (current != null) {
+      try {
+        current.close(CloseMode.IMMEDIATE);
+        current.awaitShutdown(TimeValue.ofSeconds(2));
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      } catch (RuntimeException ignored) {
+        // Closing is best effort; resources are still released as far as the client permits.
+      }
+    }
+    if (ownedScheduler != null) {
+      ownedScheduler.shutdownNow();
+    }
+  }
+
+  @Override
+  public String toString() {
+    return "#<Transport base_url=\"" + config.baseUrl() + "\">";
+  }
+
+  private CloseableHttpAsyncClient ensureClient() {
+    CloseableHttpAsyncClient current = client;
+    if (current != null) {
+      return current;
+    }
+    synchronized (clientLock) {
+      if (closed.get()) {
+        throw new IllegalStateException("Transport is closed");
+      }
+      current = client;
+      if (current == null) {
+        current = createClient();
+        current.start();
+        client = current;
+      }
+      return current;
+    }
+  }
+
+  @SuppressWarnings("deprecation")
+  private CloseableHttpAsyncClient createClient() {
+    RequestConfig requestConfig = RequestConfig.custom()
+        .setResponseTimeout(Timeout.of(config.readTimeout()))
+        .setRedirectsEnabled(false)
+        .setConnectionRequestTimeout(Timeout.of(config.openTimeout()))
+        .build();
+    ConnectionConfig connectionConfig = ConnectionConfig.custom()
+        .setConnectTimeout(Timeout.of(config.openTimeout()))
+        .build();
+    TlsStrategy tlsStrategy = new TlsHandshakeStrategy(DefaultClientTlsStrategy.createDefault());
+    PoolingAsyncClientConnectionManager connectionManager =
+        PoolingAsyncClientConnectionManagerBuilder.create()
+            .setTlsStrategy(tlsStrategy)
+            .setDefaultConnectionConfig(connectionConfig)
+            .setMaxConnTotal(100)
+            .setMaxConnPerRoute(100)
+            .build();
+    IOReactorConfig ioConfig = IOReactorConfig.custom()
+        .setSelectInterval(TimeValue.ofMilliseconds(10))
+        .setIoThreadCount(1)
+        .build();
+    CloseableHttpAsyncClient built = HttpAsyncClients.custom()
+        .setVersionPolicy(HttpVersionPolicy.FORCE_HTTP_1)
+        .setConnectionManager(connectionManager)
+        .setIOReactorConfig(ioConfig)
+        .setThreadFactory(daemonThreadFactory("gist-api-http-"))
+        .disableAutomaticRetries()
+        .disableRedirectHandling()
+        .disableCookieManagement()
+        .disableConnectionState()
+        .disableAuthCaching()
+        .setDefaultRequestConfig(requestConfig)
+        .build();
+    return built;
+  }
+
+  private void startAttempt(
+      Request request,
+      URI uri,
+      int attemptIndex,
+      OperationFuture<JsonNode> result) {
+    if (result.isCancelled()) {
+      return;
+    }
+    if (closed.get()) {
+      result.completeExceptionally(new IllegalStateException("Transport is closed"));
+      return;
+    }
+    AsyncRequestProducer producer;
+    try {
+      BasicHttpRequest apacheRequest = new BasicHttpRequest(apacheMethod(request.method()), uri);
+      apacheRequest.setHeader("Authorization", "Bearer " + config.accessToken());
+      apacheRequest.setHeader("Accept", "application/json");
+      apacheRequest.setHeader("User-Agent", Version.USER_AGENT);
+      AsyncEntityProducer entity = null;
+      if (request.hasBody()) {
+        apacheRequest.setHeader("Content-Type", request.contentType());
+        entity = new BasicAsyncEntityProducer(request.bodyBytes());
+      }
+      producer = new BasicRequestProducer(apacheRequest, entity);
+    } catch (RuntimeException e) {
+      result.completeExceptionally(e);
+      return;
+    }
+
+    CloseableHttpAsyncClient httpClient;
+    try {
+      httpClient = ensureClient();
+    } catch (RuntimeException e) {
+      result.completeExceptionally(e);
+      return;
+    }
+
+    AttemptHandle handle = new AttemptHandle();
+    result.setAttempt(handle);
+    if (result.isCancelled()) {
+      return;
+    }
+
+    Future<SimpleHttpResponse> apacheFuture;
+    try {
+      apacheFuture = httpClient.execute(
+          producer,
+          SimpleResponseConsumer.create(),
+          org.apache.hc.client5.http.protocol.HttpClientContext.create(),
+          new FutureCallback<SimpleHttpResponse>() {
+            @Override
+            public void completed(SimpleHttpResponse response) {
+              result.clearAttempt(handle);
+              if (result.isCancelled()) {
+                return;
+              }
+              handleResponse(response, request, attemptIndex, result);
+            }
+
+            @Override
+            public void failed(Exception ex) {
+              result.clearAttempt(handle);
+              if (result.isCancelled()) {
+                return;
+              }
+              handleFailure(ex, request, attemptIndex, result);
+            }
+
+            @Override
+            public void cancelled() {
+              result.clearAttempt(handle);
+              if (result.isCancelled()) {
+                return;
+              }
+              result.completeExceptionally(new CancellationException("Request cancelled"));
+            }
+          });
+    } catch (RuntimeException e) {
+      result.clearAttempt(handle);
+      if (result.isCancelled()) {
+        return;
+      }
+      handleFailure(e, request, attemptIndex, result);
+      return;
+    }
+    handle.attach(apacheFuture);
+    if (result.isCancelled()) {
+      handle.cancel();
+    }
+  }
+
+  private void handleResponse(
+      SimpleHttpResponse response,
+      Request request,
+      int attemptIndex,
+      OperationFuture<JsonNode> result) {
+    int status = response.getCode();
+    Map<String, List<String>> headers = responseHeaders(response);
+    byte[] rawBytes = response.getBodyBytes();
+    String bodyText = TextScrubber.decodeUtf8(rawBytes);
+    if (status >= 200 && status <= 299) {
+      try {
+        JsonNode parsed = parseSuccessBody(status, headers, bodyText, request.expectedKey());
+        result.complete(parsed);
+      } catch (RuntimeException e) {
+        result.completeExceptionally(e);
+      }
+      return;
+    }
+    ApiError error = ApiError.fromResponse(status, headers, bodyText);
+    if (shouldRetry(request, error, FailurePhase.NONE, attemptIndex)) {
+      scheduleRetry(request, attemptIndex, retryDelay(error, attemptIndex), result);
+    } else {
+      result.completeExceptionally(error);
+    }
+  }
+
+  private void handleFailure(
+      Exception exception,
+      Request request,
+      int attemptIndex,
+      OperationFuture<JsonNode> result) {
+    Throwable cause = unwrap(exception);
+    FailurePhase phase = classifyFailure(cause);
+    ConnectionError error = new ConnectionError(cause);
+    if (shouldRetry(request, error, phase, attemptIndex)) {
+      scheduleRetry(request, attemptIndex, retryDelay(error, attemptIndex), result);
+    } else {
+      result.completeExceptionally(error);
+    }
+  }
+
+  private JsonNode parseSuccessBody(
+      int status,
+      Map<String, List<String>> headers,
+      String bodyText,
+      String expectedKey) {
+    if (TextScrubber.isWhitespaceOnly(bodyText)) {
+      return null;
+    }
+    JsonNode parsed;
+    try {
+      parsed = Json.parse(bodyText);
+    } catch (IOException | RuntimeException e) {
+      throw new ApiError(
+          "Invalid JSON in response (HTTP " + status + ")",
+          status,
+          headers,
+          bodyText,
+          Collections.emptyList(),
+          null);
+    }
+    if (expectedKey != null
+        && parsed != null
+        && parsed.isObject()
+        && !parsed.has(expectedKey)
+        && triggersHttp200Error(parsed.get("errors"))) {
+      throw ApiError.fromErrorBody(status, headers, bodyText);
+    }
+    return parsed;
+  }
+
+  private static boolean triggersHttp200Error(JsonNode errors) {
+    if (errors == null || errors.isNull() || errors.isMissingNode()) {
+      return false;
+    }
+    if (errors.isTextual()) {
+      return TextScrubber.isUsableString(errors.textValue());
+    }
+    if (errors.isArray() || errors.isObject()) {
+      return errors.size() > 0;
+    }
+    return false;
+  }
+
+  private boolean shouldRetry(
+      Request request,
+      RuntimeException error,
+      FailurePhase phase,
+      int attemptIndex) {
+    if (attemptIndex >= config.maxRetries()) {
+      return false;
+    }
+    if (error instanceof ApiError) {
+      Integer status = ((ApiError) error).getStatus();
+      if (status == null) {
+        return false;
+      }
+      if (status == 429) {
+        return true;
+      }
+      return request.method() == Request.Method.GET
+          && (status == 502 || status == 503 || status == 504);
+    }
+    if (error instanceof ConnectionError) {
+      if (phase == FailurePhase.PRE_CONNECT) {
+        return true;
+      }
+      return phase == FailurePhase.POST_CONNECT && request.method() == Request.Method.GET;
+    }
+    return false;
+  }
+
+  private Duration retryDelay(RuntimeException error, int attemptIndex) {
+    if (error instanceof RateLimitError) {
+      return rateLimitDelay((RateLimitError) error, attemptIndex);
+    }
+    return backoffDelay(attemptIndex);
+  }
+
+  private Duration rateLimitDelay(RateLimitError error, int attemptIndex) {
+    double fallback = Math.min(Math.pow(2.0, Math.min(attemptIndex, 30)), 10.0);
+    Instant resetAt = error.getResetAt();
+    if (resetAt != null) {
+      Duration wait = Duration.between(hooks.clock.instant(), resetAt);
+      if (!wait.isNegative() && !wait.isZero()) {
+        double seconds = wait.getSeconds() + wait.getNano() / 1_000_000_000d;
+        return durationSeconds(Math.min(seconds, 10.0));
+      }
+    }
+    return durationSeconds(fallback);
+  }
+
+  private Duration backoffDelay(int attemptIndex) {
+    double base = Math.min(0.5 * Math.pow(2.0, Math.min(attemptIndex, 30)), 10.0);
+    double rawJitter = hooks.jitter.getAsDouble();
+    if (Double.isNaN(rawJitter) || rawJitter < 0.0) {
+      rawJitter = 0.0;
+    } else if (rawJitter > 1.0) {
+      rawJitter = 1.0;
+    }
+    double delay = Math.min(base * (1.0 + 0.25 * rawJitter), 10.0);
+    return durationSeconds(delay);
+  }
+
+  private static Duration durationSeconds(double seconds) {
+    return Duration.ofNanos(Math.max(0L, Math.round(seconds * 1_000_000_000d)));
+  }
+
+  private void scheduleRetry(
+      Request request,
+      int attemptIndex,
+      Duration delay,
+      OperationFuture<JsonNode> result) {
+    if (result.isCancelled()) {
+      return;
+    }
+    int nextAttempt = attemptIndex + 1;
+    Pause.Handle handle;
+    try {
+      handle = hooks.pause.schedule(delay, () -> {
+        if (result.isCancelled()) {
+          return;
+        }
+        URI uri;
+        try {
+          uri = config.buildUri(request.pathAndQuery());
+        } catch (RuntimeException e) {
+          result.completeExceptionally(e);
+          return;
+        }
+        startAttempt(request, uri, nextAttempt, result);
+      });
+    } catch (RuntimeException e) {
+      result.completeExceptionally(e);
+      return;
+    }
+    result.setTimer(handle);
+  }
+
+  private static Map<String, List<String>> responseHeaders(SimpleHttpResponse response) {
+    Map<String, List<String>> headers = new LinkedHashMap<>();
+    Header[] rawHeaders = response.getHeaders();
+    if (rawHeaders != null) {
+      for (Header header : rawHeaders) {
+        String name = header.getName().toLowerCase(Locale.ROOT);
+        headers.computeIfAbsent(name, ignored -> new ArrayList<>()).add(header.getValue());
+      }
+    }
+    return headers;
+  }
+
+  private static Throwable unwrap(Throwable throwable) {
+    Throwable current = throwable;
+    int depth = 0;
+    while ((current instanceof ExecutionException || current instanceof java.util.concurrent.CompletionException)
+        && current.getCause() != null
+        && depth < MAX_CAUSE_DEPTH) {
+      current = current.getCause();
+      depth++;
+    }
+    return current;
+  }
+
+  private static FailurePhase classifyFailure(Throwable cause) {
+    if (hasCause(cause, SSLHandshakeException.class)) {
+      return FailurePhase.TLS_CONNECT;
+    }
+    if (hasCause(cause, ConnectTimeoutException.class)) {
+      return FailurePhase.PRE_CONNECT;
+    }
+    if (hasCause(cause, HttpHostConnectException.class)) {
+      return FailurePhase.PRE_CONNECT;
+    }
+    if (hasCause(cause, ConnectException.class)) {
+      return FailurePhase.PRE_CONNECT;
+    }
+    if (hasCause(cause, UnknownHostException.class)
+        || hasCause(cause, UnresolvedAddressException.class)
+        || hasCause(cause, NoRouteToHostException.class)) {
+      return FailurePhase.PRE_CONNECT;
+    }
+    return FailurePhase.POST_CONNECT;
+  }
+
+  private static boolean hasCause(Throwable throwable, Class<?> type) {
+    Throwable current = throwable;
+    int depth = 0;
+    while (current != null && depth < MAX_CAUSE_DEPTH) {
+      if (type.isInstance(current)) {
+        return true;
+      }
+      current = current.getCause();
+      depth++;
+    }
+    return false;
+  }
+
+  private static Method apacheMethod(Request.Method method) {
+    switch (method) {
+      case GET:
+        return Method.GET;
+      case POST:
+        return Method.POST;
+      case PATCH:
+        return Method.PATCH;
+      case DELETE:
+        return Method.DELETE;
+      default:
+        throw new IllegalArgumentException("Unsupported method: " + method);
+    }
+  }
+
+  private static ThreadFactory daemonThreadFactory(String prefix) {
+    return runnable -> {
+      Thread thread = new Thread(runnable, prefix + THREAD_IDS.incrementAndGet());
+      thread.setDaemon(true);
+      return thread;
+    };
+  }
+
+  private enum FailurePhase {
+    NONE,
+    PRE_CONNECT,
+    TLS_CONNECT,
+    POST_CONNECT
+  }
+
+  private static final class SchedulerPause implements Pause {
+    private final ScheduledThreadPoolExecutor scheduler;
+
+    SchedulerPause(ScheduledThreadPoolExecutor scheduler) {
+      this.scheduler = scheduler;
+    }
+
+    @Override
+    public Handle schedule(Duration delay, Runnable task) {
+      long nanos = delay == null ? 0L : Math.max(0L, delay.toNanos());
+      ScheduledFuture<?> future = scheduler.schedule(task, nanos, TimeUnit.NANOSECONDS);
+      return () -> future.cancel(false);
+    }
+  }
+
+  private static final class AttemptHandle {
+    private Future<?> future;
+    private boolean cancelled;
+
+    synchronized void attach(Future<?> future) {
+      this.future = future;
+      if (cancelled) {
+        future.cancel(true);
+      }
+    }
+
+    synchronized void cancel() {
+      cancelled = true;
+      if (future != null) {
+        future.cancel(true);
+      }
+    }
+  }
+
+  private static final class OperationFuture<T> extends CompletableFuture<T> {
+    private final AtomicReference<AttemptHandle> currentAttempt = new AtomicReference<>();
+    private final AtomicReference<Pause.Handle> currentTimer = new AtomicReference<>();
+
+    @Override
+    public boolean cancel(boolean mayInterruptIfRunning) {
+      boolean cancelledNow = super.cancel(mayInterruptIfRunning);
+      if (cancelledNow) {
+        Pause.Handle timer = currentTimer.getAndSet(null);
+        if (timer != null) {
+          timer.cancel();
+        }
+        AttemptHandle attempt = currentAttempt.getAndSet(null);
+        if (attempt != null) {
+          attempt.cancel();
+        }
+      }
+      return cancelledNow;
+    }
+
+    void setAttempt(AttemptHandle handle) {
+      currentAttempt.set(handle);
+      if (isCancelled()) {
+        handle.cancel();
+      }
+    }
+
+    void clearAttempt(AttemptHandle handle) {
+      currentAttempt.compareAndSet(handle, null);
+    }
+
+    void setTimer(Pause.Handle handle) {
+      if (handle == null) {
+        return;
+      }
+      if (isCancelled() || isDone()) {
+        handle.cancel();
+        return;
+      }
+      Pause.Handle previous = currentTimer.getAndSet(handle);
+      if (previous != null && previous != handle) {
+        previous.cancel();
+      }
+      if (isCancelled() || isDone()) {
+        handle.cancel();
+      }
+    }
+  }
+
+  @SuppressWarnings("deprecation")
+  private static final class TlsHandshakeStrategy implements TlsStrategy {
+    private final TlsStrategy delegate;
+
+    TlsHandshakeStrategy(TlsStrategy delegate) {
+      this.delegate = delegate;
+    }
+
+    @Override
+    public boolean upgrade(
+        TransportSecurityLayer tlsSession,
+        HttpHost host,
+        SocketAddress localAddress,
+        SocketAddress remoteAddress,
+        Object attachment,
+        Timeout handshakeTimeout) {
+      return delegate.upgrade(
+          tlsSession, host, localAddress, remoteAddress, attachment, handshakeTimeout);
+    }
+
+    @Override
+    public void upgrade(
+        TransportSecurityLayer tlsSession,
+        NamedEndpoint endpoint,
+        Object attachment,
+        Timeout handshakeTimeout,
+        FutureCallback<TransportSecurityLayer> callback) {
+      try {
+        delegate.upgrade(
+            tlsSession,
+            endpoint,
+            attachment,
+            handshakeTimeout,
+            new FutureCallback<TransportSecurityLayer>() {
+              @Override
+              public void completed(TransportSecurityLayer result) {
+                if (callback != null) {
+                  callback.completed(result);
+                }
+              }
+
+              @Override
+              public void failed(Exception ex) {
+                if (callback != null) {
+                  callback.failed(classifyHandshake(ex));
+                }
+              }
+
+              @Override
+              public void cancelled() {
+                if (callback != null) {
+                  callback.cancelled();
+                }
+              }
+            });
+      } catch (RuntimeException e) {
+        if (callback != null) {
+          callback.failed(classifyHandshake(e));
+        }
+      }
+    }
+
+    private static Exception classifyHandshake(Exception ex) {
+      if (ex instanceof SSLHandshakeException) {
+        return ex;
+      }
+      String message = ex.getMessage();
+      SSLHandshakeException wrapped = new SSLHandshakeException(
+          message == null ? ex.getClass().getSimpleName() : message);
+      wrapped.initCause(ex);
+      return wrapped;
+    }
+  }
+}
