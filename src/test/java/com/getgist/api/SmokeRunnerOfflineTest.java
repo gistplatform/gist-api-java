@@ -56,7 +56,7 @@ class SmokeRunnerOfflineTest {
           result.code == 0,
           "smoke should succeed\nstdout:\n" + result.out + "\nstderr:\n" + result.err);
       assertEquals("", result.err);
-      assertCounts(result.out, 0, 1);
+      assertCounts(result.out, 120, 0, 1);
       assertTrue(result.out.contains(
           "skip: collections.update: the API returns 500 until convertfox-external-api#97 is fixed"));
       for (String line : result.out.split("\n")) {
@@ -263,11 +263,11 @@ class SmokeRunnerOfflineTest {
     }
   }
 
-  private static void assertCounts(String out, int failed, int skipped) {
+  private static void assertCounts(String out, int passed, int failed, int skipped) {
     Matcher matcher = Pattern.compile(
         "(?m)^counts: passed=([0-9]+) failed=([0-9]+) skipped=([0-9]+)$").matcher(out);
     assertTrue(matcher.find(), "missing counts in:\n" + out);
-    assertTrue(Integer.parseInt(matcher.group(1)) > 50, out);
+    assertEquals(passed, Integer.parseInt(matcher.group(1)), out);
     assertEquals(failed, Integer.parseInt(matcher.group(2)), out);
     assertEquals(skipped, Integer.parseInt(matcher.group(3)), out);
   }
