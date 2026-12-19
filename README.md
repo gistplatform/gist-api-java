@@ -117,7 +117,7 @@ Invalid options fail before any I/O with `IllegalArgumentException`:
 
 - The token is trimmed and one leading case-insensitive `Bearer` token plus separating whitespace is removed; it must then be non-empty printable ASCII (`U+0021` through `U+007E`) with no spaces or control characters. Invalid tokens are never echoed in the error message.
 - `baseUrl` must be an absolute `http` or `https` URL with a non-empty host and optional port; credentials, query strings, fragments and malformed URLs are rejected. HTTP redirects are not followed; a 3xx response raises plain `ApiError`.
-- Both timeouts must be positive and non-null. `openTimeout` applies to connection establishment. System DNS resolution can block the calling thread outside this timeout, including on async calls. `readTimeout` applies to reading the response, including a stalled response body. `maxRetries` must be a non-negative integer.
+- Both timeouts must be positive and non-null. The transport caps both at `Duration.ofNanos(Long.MAX_VALUE)` (about 292 years) to prevent deadline overflow. `openTimeout` applies to connection establishment. System DNS resolution can block the calling thread outside this timeout, including on async calls. `readTimeout` applies to reading the response, including a stalled response body. `maxRetries` must be a non-negative integer.
 
 The HTTP client does not follow redirects or perform hidden transport retries; the SDK owns the whole attempt budget. See [Retries](#retries).
 

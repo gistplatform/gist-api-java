@@ -277,6 +277,30 @@ class GistClientTest {
   }
 
   @Test
+  void positiveSubMillisecondReadTimeoutDoesNotDisableTimeouts() throws Exception {
+    try (LocalHttpFixture fixture = LocalHttpFixture.stallHeaders();
+         GistClient client = builder(fixture.baseUrl(), 0).readTimeout(Duration.ofNanos(1)).build()) {
+      Throwable failure = asyncFailure(client.tokenInfoAsync());
+      assertInstanceOf(ConnectionError.class, failure);
+      assertEquals(1, fixture.connectionCount());
+    }
+  }
+
+  @Test
+  void veryLargePositiveTimeoutsAllowRequestsWithoutOverflow() throws Exception {
+    server.stubFor(get(urlEqualTo("/token/info")).willReturn(aResponse().withStatus(200)
+        .withBody("{\"workspace_id\":\"abc\"}")));
+    for (Duration timeout : List.of(Duration.ofDays(200_000),
+        Duration.ofSeconds(Long.MAX_VALUE), Duration.ofSeconds(Long.MAX_VALUE, 1))) {
+      try (GistClient client = builder(server.baseUrl().replace("localhost", "127.0.0.1"), 0)
+          .openTimeout(timeout).readTimeout(timeout).build()) {
+        assertEquals("abc", client.tokenInfoAsync().get(5, TimeUnit.SECONDS)
+            .get("workspace_id").asText());
+      }
+    }
+  }
+
+  @Test
   @Tag("CORE-014")
   void representationHidesAccessToken() {
     try (GistClient client = GistClient.builder().accessToken("tok").build()) {
@@ -332,11 +356,12 @@ class GistClientTest {
     server.stubFor(get(urlEqualTo("/token/info"))
         .willReturn(aResponse().withStatus(200).withBody("{\"errors\":[\"x\"]}")));
     try (GistClient client = builder(server.baseUrl(), 0).build()) {
-      assertInstanceOf(
-          UnprocessableEntityError.class,
-          assertThrows(UnprocessableEntityError.class, client::tokenInfo));
-      Throwable asyncError = asyncFailure(client.tokenInfoAsync());
-      assertInstanceOf(UnprocessableEntityError.class, asyncError);
+      UnprocessableEntityError syncError = assertThrows(
+          UnprocessableEntityError.class, client::tokenInfo);
+      UnprocessableEntityError asyncError = assertInstanceOf(
+          UnprocessableEntityError.class, asyncFailure(client.tokenInfoAsync()));
+      assertEquals(200, syncError.getStatus());
+      assertEquals(200, asyncError.getStatus());
     }
     server.verify(2, getRequestedFor(urlEqualTo("/token/info")));
   }

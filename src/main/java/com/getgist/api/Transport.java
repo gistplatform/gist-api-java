@@ -85,6 +85,8 @@ final class Transport implements AutoCloseable {
   private static final int MAX_CAUSE_DEPTH = 32;
   private static final String ATTEMPT_STATE_ATTRIBUTE =
       Transport.class.getName() + ".attempt-state";
+  // Apache computes absolute deadlines. A saturated millisecond value can wrap into the past.
+  private static final Duration MAX_TIMEOUT = Duration.ofNanos(Long.MAX_VALUE);
   private static final AtomicInteger THREAD_IDS = new AtomicInteger();
 
   interface Pause {
@@ -337,16 +339,20 @@ final class Transport implements AutoCloseable {
     }
   }
 
+  private static Timeout timeout(Duration value) {
+    return Timeout.of(value.compareTo(MAX_TIMEOUT) > 0 ? MAX_TIMEOUT : value);
+  }
+
   @SuppressWarnings("deprecation")
   private CloseableHttpAsyncClient createClient() {
     RequestConfig requestConfig = RequestConfig.custom()
-        .setResponseTimeout(Timeout.of(config.readTimeout()))
+        .setResponseTimeout(timeout(config.readTimeout()))
         .setRedirectsEnabled(false)
         .setContentCompressionEnabled(false)
-        .setConnectionRequestTimeout(Timeout.of(config.openTimeout()))
+        .setConnectionRequestTimeout(timeout(config.openTimeout()))
         .build();
     ConnectionConfig connectionConfig = ConnectionConfig.custom()
-        .setConnectTimeout(Timeout.of(config.openTimeout()))
+        .setConnectTimeout(timeout(config.openTimeout()))
         .build();
     TlsStrategy tlsStrategy = DefaultClientTlsStrategy.createDefault();
     PoolingAsyncClientConnectionManager connectionManager =
