@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+JAVA_BIN=""
+if [[ -n "${JAVA_HOME:-}" && -x "$JAVA_HOME/bin/java" ]]; then
+  JAVA_BIN="$JAVA_HOME/bin/java"
+else
+  JAVA_BIN="$(command -v java || true)"
+fi
+if [[ -z "$JAVA_BIN" ]]; then
+  echo "PARITY FAILED: java not found (set JAVA_HOME or add java to PATH)" >&2
+  exit 1
+fi
+
+CLASSES="$ROOT/target/classes"
+TEST_CLASSES="$ROOT/target/test-classes"
+if [[ ! -f "$TEST_CLASSES/com/getgist/api/ParityChecker.class" || ! -d "$CLASSES" ]]; then
+  echo "PARITY FAILED: compiled parity checker not found under $ROOT/target; run Maven test-compile or verify first" >&2
+  exit 1
+fi
+
+exec "$JAVA_BIN" -cp "$CLASSES:$TEST_CLASSES" com.getgist.api.ParityChecker "$ROOT" "$@"

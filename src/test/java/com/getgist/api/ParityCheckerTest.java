@@ -1,0 +1,505 @@
+package com.getgist.api;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import javax.tools.JavaCompiler;
+import javax.tools.ToolProvider;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ParityCheckerTest {
+  private static final ObjectMapper MAPPER = new ObjectMapper();
+
+  @TempDir
+  Path tempDir;
+
+  @Test
+  void pinnedManifestMatchesContractWhenPresent() {
+    Path root = projectRoot();
+    ParityChecker.Manifest manifest =
+        ParityChecker.Manifest.load(root.resolve("scripts").resolve("parity-manifest.json"));
+
+    assertEquals(ParityChecker.OPERATION_COUNT, manifest.operations.size());
+    assertEquals(ParityChecker.CASE_COUNT, manifest.cases.size());
+    assertEquals(ParityChecker.expectedCases(), manifest.cases);
+    assertTrue(manifest.contractSha256.matches("[0-9a-f]{64}"));
+    assertEquals(ParityChecker.OPERATION_COUNT, manifest.operationTests.size());
+
+    Path contract = root.resolve("..").resolve("docs").resolve("sdk").resolve("contract.md");
+    if (Files.isRegularFile(contract)) {
+      ParityChecker.Contract parsed = ParityChecker.Contract.load(contract);
+      assertEquals(parsed.operations, manifest.operations);
+      assertEquals(parsed.cases, manifest.cases);
+      assertEquals(parsed.sha256, manifest.contractSha256);
+      assertTrue(
+          ParityChecker.compareContract(manifest, parsed).isEmpty(),
+          String.join("\n", ParityChecker.compareContract(manifest, parsed)));
+    }
+  }
+
+  @Test
+  void discoversRealOperationsNamespacesAndOverloads() {
+    Path root = projectRoot();
+    ParityChecker.Manifest manifest =
+        ParityChecker.Manifest.load(root.resolve("scripts").resolve("parity-manifest.json"));
+    ParityChecker.DiscoveryResult discovery =
+        ParityChecker.discoverOperations(root.resolve("target").resolve("classes"), manifest.operations);
+
+    assertTrue(discovery.errors.isEmpty(), String.join("\n", discovery.errors));
+    assertEquals(ParityChecker.OPERATION_COUNT, discovery.operations.size());
+    assertOperation(discovery, "client.token_info", "com.getgist.api.GistClient", "tokenInfo", 1);
+    assertOperation(discovery, "contacts.list", "com.getgist.api.Contacts", "list", 2);
+    assertOperation(discovery, "conversations.search", "com.getgist.api.Conversations", "search", 4);
+    assertOperation(discovery, "assets.upload", "com.getgist.api.Assets", "upload", 3);
+    assertOperation(discovery, "contact_notes.list", "com.getgist.api.Notes", "list", 2);
+    assertOperation(discovery, "company_notes.list", "com.getgist.api.Notes", "list", 2);
+    assertOperation(
+        discovery, "ecommerce.stores.list", "com.getgist.api.EcommerceStores", "list", 1);
+    assertOperation(
+        discovery, "ecommerce.carts.delete", "com.getgist.api.EcommerceCarts", "delete", 1);
+  }
+
+  @Test
+  void passingFixtureAndSyntheticExecutedReportPasses() throws Exception {
+    ObjectNode manifest = loadManifestNode();
+    Path executed = tempDir.resolve("executed-cases.json");
+    writeJson(executed, validExecuted(manifest));
+
+    ParityChecker.Result result =
+        ParityChecker.check(
+            projectRoot(),
+            projectRoot().resolve("target").resolve("classes"),
+            projectRoot().resolve("scripts").resolve("parity-manifest.json"),
+            executed,
+            null);
+
+    assertTrue(result.ok, result.render());
+    String report = result.render();
+    assertTrue(report.contains("PARITY OK"), report);
+    assertTrue(
+        report.contains("SUMMARY: operations=130/130 sync, 130/130 async; cases=442/442"),
+        report);
+    assertTrue(report.contains("contacts.list | class=com.getgist.api.Contacts"), report);
+    assertTrue(report.contains("CORE-001 | tests=case_CORE_001()"), report);
+  }
+
+  @Test
+  void incompleteMappingFailsAndIdentifiesMissingId() throws Exception {
+    ObjectNode manifest = loadManifestNode();
+    ObjectNode executed = validExecuted(manifest);
+    ((ObjectNode) executed.get("cases")).remove("RES-001");
+    ArrayNode tests = (ArrayNode) executed.get("tests");
+    for (int i = tests.size() - 1; i >= 0; i--) {
+      JsonNode tags = tests.get(i).get("tags");
+      if (tags != null && tags.isArray() && tags.toString().contains("RES-001")) {
+        tests.remove(i);
+      }
+    }
+    Path executedPath = tempDir.resolve("missing-case-executed.json");
+    writeJson(executedPath, executed);
+
+    ParityChecker.Result missingCase =
+        ParityChecker.check(
+            projectRoot(),
+            projectRoot().resolve("target").resolve("classes"),
+            projectRoot().resolve("scripts").resolve("parity-manifest.json"),
+            executedPath,
+            null);
+    assertFalse(missingCase.ok, missingCase.render());
+    assertTrue(
+        missingCase.render().contains("missing executed case: RES-001"), missingCase.render());
+
+    ObjectNode missingOperation = loadManifestNode();
+    ObjectNode mappings = (ObjectNode) missingOperation.get("operation_tests");
+    mappings.remove("contacts.list");
+    Path operationManifest = tempDir.resolve("missing-operation-manifest.json");
+    Path operationExecuted = tempDir.resolve("missing-operation-executed.json");
+    writeJson(operationManifest, missingOperation);
+    writeJson(operationExecuted, validExecuted(missingOperation));
+
+    ParityChecker.Result untestedOperation =
+        ParityChecker.check(
+            projectRoot(),
+            projectRoot().resolve("target").resolve("classes"),
+            operationManifest,
+            operationExecuted,
+            null);
+    assertTrue(
+        untestedOperation.render().contains("untested operation mapping: contacts.list"),
+        untestedOperation.render());
+
+    ObjectNode incompleteManifest = loadManifestNode();
+    ArrayNode cases = (ArrayNode) incompleteManifest.get("cases");
+    for (int i = cases.size() - 1; i >= 0; i--) {
+      if ("RES-310".equals(cases.get(i).asText())) {
+        cases.remove(i);
+      }
+    }
+    Path incompleteManifestPath = tempDir.resolve("incomplete-manifest.json");
+    Path incompleteExecuted = tempDir.resolve("incomplete-executed.json");
+    writeJson(incompleteManifestPath, incompleteManifest);
+    writeJson(incompleteExecuted, validExecuted(incompleteManifest));
+
+    ParityChecker.Result missingManifestCase =
+        ParityChecker.check(
+            projectRoot(),
+            projectRoot().resolve("target").resolve("classes"),
+            incompleteManifestPath,
+            incompleteExecuted,
+            null);
+    assertTrue(missingManifestCase.render().contains("RES-310"), missingManifestCase.render());
+  }
+
+  @Test
+  void failedAndSkippedTestsFail() throws Exception {
+    ObjectNode manifest = loadManifestNode();
+    for (String status : new String[] {"FAILED", "SKIPPED", "ABORTED"}) {
+      ObjectNode executed = validExecuted(manifest);
+      ((ObjectNode) ((ArrayNode) executed.get("tests")).get(0)).put("status", status);
+      Path executedPath = tempDir.resolve("status-" + status + ".json");
+      writeJson(executedPath, executed);
+      ParityChecker.Result result =
+          ParityChecker.check(
+              projectRoot(),
+              projectRoot().resolve("target").resolve("classes"),
+              projectRoot().resolve("scripts").resolve("parity-manifest.json"),
+              executedPath,
+              null);
+      String expected =
+          "FAILED".equals(status)
+              ? "failed test: "
+              : "SKIPPED".equals(status) ? "skipped test: " : "aborted test: ";
+      assertTrue(result.render().contains(expected), result.render());
+    }
+  }
+
+  @Test
+  void staleOperationAndCaseMappingsFail() throws Exception {
+    ObjectNode original = loadManifestNode();
+    ObjectNode executed = validExecuted(original);
+    ObjectNode staleManifest = loadManifestNode();
+    ((ObjectNode) staleManifest.get("operation_tests"))
+        .putArray("contacts.list")
+        .add("ContactsTest::notExecuted");
+    Path manifestPath = tempDir.resolve("stale-operation-manifest.json");
+    Path executedPath = tempDir.resolve("stale-operation-executed.json");
+    writeJson(manifestPath, staleManifest);
+    writeJson(executedPath, executed);
+
+    ParityChecker.Result staleOperation =
+        ParityChecker.check(
+            projectRoot(),
+            projectRoot().resolve("target").resolve("classes"),
+            manifestPath,
+            executedPath,
+            null);
+    assertTrue(
+        staleOperation.render().contains(
+            "stale operation mapping: contacts.list -> ContactsTest::notExecuted"),
+        staleOperation.render());
+
+    ObjectNode staleCasesExecuted = validExecuted(original);
+    ArrayNode tests = (ArrayNode) staleCasesExecuted.get("tests");
+    ((ArrayNode) tests.get(0).get("tags")).add("RES-999");
+    ((ObjectNode) staleCasesExecuted.get("cases")).putArray("RES-999").add("case_RES_999()");
+    Path staleCasesPath = tempDir.resolve("stale-cases-executed.json");
+    writeJson(staleCasesPath, staleCasesExecuted);
+    ParityChecker.Result staleCase =
+        ParityChecker.check(
+            projectRoot(),
+            projectRoot().resolve("target").resolve("classes"),
+            projectRoot().resolve("scripts").resolve("parity-manifest.json"),
+            staleCasesPath,
+            null);
+    assertTrue(staleCase.render().contains("stale case mapping: RES-999"), staleCase.render());
+  }
+
+  @Test
+  void contractDriftFailsAndIdentifiesOperationAndCase() throws Exception {
+    ObjectNode manifest = loadManifestNode();
+    String contractText = contractMarkdown(manifest);
+    Path baseContract = tempDir.resolve("base-contract.md");
+    Files.write(baseContract, contractText.getBytes(StandardCharsets.UTF_8));
+    ObjectNode tunedManifest = manifest.deepCopy();
+    tunedManifest.put(
+        "contract_sha256",
+        ParityChecker.sha256Hex(contractText.getBytes(StandardCharsets.UTF_8)));
+    Path manifestPath = tempDir.resolve("tuned-manifest.json");
+    Path executedPath = tempDir.resolve("tuned-executed.json");
+    writeJson(manifestPath, tunedManifest);
+    writeJson(executedPath, validExecuted(tunedManifest));
+
+    ParityChecker.Result matching =
+        ParityChecker.check(
+            projectRoot(),
+            projectRoot().resolve("target").resolve("classes"),
+            manifestPath,
+            executedPath,
+            baseContract);
+    assertTrue(matching.ok, matching.render());
+
+    String driftedText =
+        contractText
+            .replace("| contacts.list | GET |\n", "")
+            .replace("| RES-001 | synthetic |\n", "");
+    assertFalse(driftedText.equals(contractText));
+    Path driftedContract = tempDir.resolve("drifted-contract.md");
+    Files.write(driftedContract, driftedText.getBytes(StandardCharsets.UTF_8));
+    ParityChecker.Result drifted =
+        ParityChecker.check(
+            projectRoot(),
+            projectRoot().resolve("target").resolve("classes"),
+            manifestPath,
+            executedPath,
+            driftedContract);
+    assertFalse(drifted.ok, drifted.render());
+    assertTrue(drifted.render().contains("contract drift"), drifted.render());
+    assertTrue(drifted.render().contains("contacts.list"), drifted.render());
+    assertTrue(drifted.render().contains("RES-001"), drifted.render());
+  }
+
+  @Test
+  void missingMethodsAndOverloadMismatchesFail() throws Exception {
+    String gistClient =
+        "package com.getgist.api; public class GistClient {"
+            + " public Contacts contacts() { return null; } }";
+    String validContacts =
+        "package com.getgist.api; public class Contacts {"
+            + " public Object list() { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> listAsync() { return null; } }";
+    Path validClasses =
+        compileFixture(
+            tempDir.resolve("valid"),
+            mapOf("GistClient", gistClient, "Contacts", validContacts));
+    ParityChecker.DiscoveryResult valid =
+        ParityChecker.discoverOperations(validClasses, Collections.singletonList("contacts.list"));
+    assertTrue(valid.errors.isEmpty(), String.join("\n", valid.errors));
+    assertOperation(valid, "contacts.list", "com.getgist.api.Contacts", "list", 1);
+
+    String missingAsyncContacts =
+        "package com.getgist.api; public class Contacts {"
+            + " public Object list() { return null; } }";
+    Path missingAsyncClasses =
+        compileFixture(
+            tempDir.resolve("missing-async"),
+            mapOf("GistClient", gistClient, "Contacts", missingAsyncContacts));
+    ParityChecker.DiscoveryResult missingAsync =
+        ParityChecker.discoverOperations(
+            missingAsyncClasses, Collections.singletonList("contacts.list"));
+    assertTrue(missingAsync.render().contains("contacts.list"), missingAsync.render());
+    assertTrue(missingAsync.render().contains("listAsync"), missingAsync.render());
+
+    String mismatchContacts =
+        "package com.getgist.api; public class Contacts {"
+            + " public Object list() { return null; }"
+            + " public Object list(java.util.Map<String, ?> query) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> listAsync() { return null; } }";
+    Path mismatchClasses =
+        compileFixture(
+            tempDir.resolve("mismatch"),
+            mapOf("GistClient", gistClient, "Contacts", mismatchContacts));
+    ParityChecker.DiscoveryResult mismatch =
+        ParityChecker.discoverOperations(
+            mismatchClasses, Collections.singletonList("contacts.list"));
+    assertTrue(mismatch.render().contains("contacts.list"), mismatch.render());
+    assertTrue(mismatch.render().contains("overload parity mismatch"), mismatch.render());
+  }
+
+  @Test
+  void namespaceReaderMissingFailsForNestedOperation() throws Exception {
+    String gistClient =
+        "package com.getgist.api; public class GistClient {"
+            + " public Ecommerce ecommerce() { return null; } }";
+    String ecommerce =
+        "package com.getgist.api; public class Ecommerce {"
+            + " public EcommerceStores stores() { return null; } }";
+    String stores =
+        "package com.getgist.api; public class EcommerceStores {"
+            + " public Object list() { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> listAsync() { return null; } }";
+    Path validClasses =
+        compileFixture(
+            tempDir.resolve("namespace-valid"),
+            mapOf("GistClient", gistClient, "Ecommerce", ecommerce, "EcommerceStores", stores));
+    ParityChecker.DiscoveryResult valid =
+        ParityChecker.discoverOperations(
+            validClasses, Collections.singletonList("ecommerce.stores.list"));
+    assertTrue(valid.errors.isEmpty(), String.join("\n", valid.errors));
+
+    String missingReader = "package com.getgist.api; public class Ecommerce { }";
+    Path missingReaderClasses =
+        compileFixture(
+            tempDir.resolve("namespace-missing"),
+            mapOf(
+                "GistClient",
+                gistClient,
+                "Ecommerce",
+                missingReader,
+                "EcommerceStores",
+                stores));
+    ParityChecker.DiscoveryResult missing =
+        ParityChecker.discoverOperations(
+            missingReaderClasses, Collections.singletonList("ecommerce.stores.list"));
+    assertTrue(missing.render().contains("ecommerce.stores.list"), missing.render());
+    assertTrue(missing.render().contains("stores"), missing.render());
+  }
+
+  private static void assertOperation(
+      ParityChecker.DiscoveryResult discovery,
+      String operation,
+      String className,
+      String syncName,
+      int overloadCount) {
+    ParityChecker.OperationInfo info = discovery.operations.get(operation);
+    assertNotNull(info, "missing discovered operation " + operation);
+    assertEquals(className, info.className, operation);
+    assertEquals(syncName, info.syncName, operation);
+    assertEquals(syncName + "Async", info.asyncName, operation);
+    assertEquals(overloadCount, info.overloadCount, operation);
+  }
+
+  private static Path projectRoot() {
+    String basedir = System.getProperty("basedir");
+    if (basedir != null && !basedir.trim().isEmpty()) {
+      Path path = Paths.get(basedir).toAbsolutePath().normalize();
+      if (Files.isDirectory(path.resolve("scripts"))) {
+        return path;
+      }
+    }
+    Path current = Paths.get("").toAbsolutePath().normalize();
+    if (Files.isDirectory(current.resolve("scripts"))) {
+      return current;
+    }
+    throw new IllegalStateException("cannot locate Java SDK project root");
+  }
+
+  private static ObjectNode loadManifestNode() throws IOException {
+    return (ObjectNode)
+        MAPPER.readTree(projectRoot().resolve("scripts").resolve("parity-manifest.json").toFile());
+  }
+
+  private static void writeJson(Path path, JsonNode node) throws IOException {
+    Files.write(path, MAPPER.writerWithDefaultPrettyPrinter().writeValueAsBytes(node));
+  }
+
+  private static ObjectNode validExecuted(ObjectNode manifest) {
+    ObjectNode root = MAPPER.createObjectNode();
+    ObjectNode cases = root.putObject("cases");
+    ArrayNode tests = root.putArray("tests");
+
+    Set<String> references = new TreeSet<>();
+    Iterator<JsonNode> mapped = manifest.get("operation_tests").elements();
+    while (mapped.hasNext()) {
+      JsonNode refs = mapped.next();
+      for (JsonNode reference : refs) {
+        references.add(reference.asText());
+      }
+    }
+    for (String reference : references) {
+      String[] parts = reference.split("::", 2);
+      String simpleClass = parts[0];
+      String className = simpleClass.contains(".")
+          ? simpleClass
+          : "com.getgist.api." + simpleClass;
+      String method = parts[1].endsWith("()")
+          ? parts[1].substring(0, parts[1].length() - 2)
+          : parts[1];
+      addTest(tests, className, method, "SUCCESSFUL", Collections.emptyList());
+    }
+
+    for (JsonNode caseNode : manifest.get("cases")) {
+      String caseId = caseNode.asText();
+      String method = "case_" + caseId.replace('-', '_');
+      addTest(
+          tests,
+          "com.getgist.api.ContractCaseTest",
+          method,
+          "SUCCESSFUL",
+          Collections.singletonList(caseId));
+      cases.putArray(caseId).add(method + "()");
+    }
+    return root;
+  }
+
+  private static void addTest(
+      ArrayNode tests,
+      String className,
+      String methodName,
+      String status,
+      List<String> tags) {
+    ObjectNode test = tests.addObject();
+    test.put(
+        "id",
+        "[engine:junit-jupiter]/[class:" + className + "]/[method:" + methodName + "()]");
+    test.put("name", methodName + "()");
+    test.put("status", status);
+    ArrayNode tagArray = test.putArray("tags");
+    for (String tag : tags) {
+      tagArray.add(tag);
+    }
+  }
+
+  private static String contractMarkdown(ObjectNode manifest) {
+    StringBuilder builder = new StringBuilder();
+    builder.append("# Synthetic contract\n\n## Operation inventory\n\n");
+    builder.append("| Operation | Verb |\n| --- | --- |\n");
+    for (JsonNode operation : manifest.get("operations")) {
+      builder.append("| ").append(operation.asText()).append(" | GET |\n");
+    }
+    builder.append("\n## Named behavioural cases\n\n");
+    builder.append("| Case ID | Behaviour |\n| --- | --- |\n");
+    for (JsonNode caseNode : manifest.get("cases")) {
+      builder.append("| ").append(caseNode.asText()).append(" | synthetic |\n");
+    }
+    return builder.toString();
+  }
+
+  private static Map<String, String> mapOf(String... entries) {
+    Map<String, String> result = new LinkedHashMap<>();
+    for (int i = 0; i < entries.length; i += 2) {
+      result.put(entries[i], entries[i + 1]);
+    }
+    return result;
+  }
+
+  private static Path compileFixture(Path directory, Map<String, String> sources)
+      throws Exception {
+    Path sourceRoot = directory.resolve("src");
+    Path classes = directory.resolve("classes");
+    Files.createDirectories(classes);
+    JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+    assertNotNull(compiler, "tests require a JDK with javac");
+    List<String> arguments = new ArrayList<>();
+    arguments.add("-d");
+    arguments.add(classes.toString());
+    for (Map.Entry<String, String> entry : sources.entrySet()) {
+      Path source = sourceRoot.resolve("com/getgist/api").resolve(entry.getKey() + ".java");
+      Files.createDirectories(source.getParent());
+      Files.write(source, entry.getValue().getBytes(StandardCharsets.UTF_8));
+      arguments.add(source.toString());
+    }
+    int exit = compiler.run(null, null, null, arguments.toArray(new String[0]));
+    assertEquals(0, exit, "fixture compilation failed");
+    return classes;
+  }
+}
