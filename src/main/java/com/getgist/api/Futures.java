@@ -13,13 +13,14 @@ final class Futures {
   static <T, R> CompletableFuture<R> map(
       CompletableFuture<T> source, Function<? super T, ? extends R> mapper) {
     CompletableFuture<R> result = new CompletableFuture<>();
+    // A caller can also end the mapped operation with orTimeout or completeOnTimeout.
     result.whenComplete((value, error) -> {
-      if (result.isCancelled()) {
+      if (!source.isDone()) {
         source.cancel(true);
       }
     });
     source.whenComplete((value, error) -> {
-      if (result.isCancelled()) {
+      if (result.isDone()) {
         return;
       }
       if (error != null) {

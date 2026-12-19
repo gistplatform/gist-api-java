@@ -260,7 +260,10 @@ final class Transport implements AutoCloseable {
     ensureClient();
     OperationFuture<JsonNode> result = new OperationFuture<>();
     activeOperations.add(result);
-    result.whenComplete((value, error) -> activeOperations.remove(result));
+    result.whenComplete((value, error) -> {
+      activeOperations.remove(result);
+      result.stopPendingWork();
+    });
     if (closed.get()) {
       activeOperations.remove(result);
       result.cancel(true);
@@ -367,7 +370,7 @@ final class Transport implements AutoCloseable {
       URI uri,
       int attemptIndex,
       OperationFuture<JsonNode> result) {
-    if (result.isCancelled()) {
+    if (result.isDone()) {
       return;
     }
     if (closed.get()) {
@@ -401,7 +404,7 @@ final class Transport implements AutoCloseable {
 
     AttemptHandle handle = new AttemptHandle();
     result.setAttempt(handle);
-    if (result.isCancelled()) {
+    if (result.isDone()) {
       return;
     }
 
@@ -420,7 +423,7 @@ final class Transport implements AutoCloseable {
             @Override
             public void completed(SimpleHttpResponse response) {
               result.clearAttempt(handle);
-              if (result.isCancelled()) {
+              if (result.isDone()) {
                 return;
               }
               handleResponse(response, request, attemptIndex, result, state);
@@ -429,7 +432,7 @@ final class Transport implements AutoCloseable {
             @Override
             public void failed(Exception ex) {
               result.clearAttempt(handle);
-              if (result.isCancelled()) {
+              if (result.isDone()) {
                 return;
               }
               handleFailure(ex, request, attemptIndex, result, state);
@@ -438,7 +441,7 @@ final class Transport implements AutoCloseable {
             @Override
             public void cancelled() {
               result.clearAttempt(handle);
-              if (result.isCancelled()) {
+              if (result.isDone()) {
                 return;
               }
               completeLater(result, null, new CancellationException("Request cancelled"));
@@ -446,14 +449,14 @@ final class Transport implements AutoCloseable {
           });
     } catch (RuntimeException e) {
       result.clearAttempt(handle);
-      if (result.isCancelled()) {
+      if (result.isDone()) {
         return;
       }
       handleFailure(e, request, attemptIndex, result, state);
       return;
     }
     handle.attach(apacheFuture);
-    if (result.isCancelled()) {
+    if (result.isDone()) {
       handle.cancel();
     }
   }
@@ -563,7 +566,7 @@ final class Transport implements AutoCloseable {
         }
       });
     } catch (RejectedExecutionException e) {
-      if (!result.isCancelled()) {
+      if (!result.isDone()) {
         result.completeExceptionally(new IllegalStateException("Transport is closed"));
       }
     }
@@ -586,7 +589,7 @@ final class Transport implements AutoCloseable {
         }
       });
     } catch (RejectedExecutionException e) {
-      if (!result.isCancelled()) {
+      if (!result.isDone()) {
         result.completeExceptionally(new IllegalStateException("Transport is closed"));
       }
     }
@@ -704,14 +707,14 @@ final class Transport implements AutoCloseable {
       int attemptIndex,
       Duration delay,
       OperationFuture<JsonNode> result) {
-    if (result.isCancelled()) {
+    if (result.isDone()) {
       return;
     }
     int nextAttempt = attemptIndex + 1;
     Pause.Handle handle;
     try {
       handle = hooks.pause.schedule(delay, () -> {
-        if (result.isCancelled()) {
+        if (result.isDone()) {
           return;
         }
         URI uri;
@@ -1000,25 +1003,20 @@ final class Transport implements AutoCloseable {
     private final AtomicReference<AttemptHandle> currentAttempt = new AtomicReference<>();
     private final AtomicReference<Pause.Handle> currentTimer = new AtomicReference<>();
 
-    @Override
-    public boolean cancel(boolean mayInterruptIfRunning) {
-      boolean cancelledNow = super.cancel(mayInterruptIfRunning);
-      if (cancelledNow) {
-        Pause.Handle timer = currentTimer.getAndSet(null);
-        if (timer != null) {
-          timer.cancel();
-        }
-        AttemptHandle attempt = currentAttempt.getAndSet(null);
-        if (attempt != null) {
-          attempt.cancel();
-        }
+    void stopPendingWork() {
+      Pause.Handle timer = currentTimer.getAndSet(null);
+      if (timer != null) {
+        timer.cancel();
       }
-      return cancelledNow;
+      AttemptHandle attempt = currentAttempt.getAndSet(null);
+      if (attempt != null) {
+        attempt.cancel();
+      }
     }
 
     void setAttempt(AttemptHandle handle) {
       currentAttempt.set(handle);
-      if (isCancelled()) {
+      if (isDone()) {
         handle.cancel();
       }
     }
@@ -1031,7 +1029,7 @@ final class Transport implements AutoCloseable {
       if (handle == null) {
         return;
       }
-      if (isCancelled() || isDone()) {
+      if (isDone()) {
         handle.cancel();
         return;
       }
@@ -1039,7 +1037,7 @@ final class Transport implements AutoCloseable {
       if (previous != null && previous != handle) {
         previous.cancel();
       }
-      if (isCancelled() || isDone()) {
+      if (isDone()) {
         handle.cancel();
       }
     }

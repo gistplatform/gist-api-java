@@ -3,6 +3,8 @@ package com.getgist.api;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -50,6 +52,41 @@ class TransportLifecycleTest {
   @BeforeEach
   void reset() {
     server.resetAll();
+  }
+
+  @Test
+  void timedOutCreateDoesNotSendItsScheduledRetry() throws Exception {
+    server.stubFor(post(urlEqualTo("/contacts")).willReturn(aResponse().withStatus(429)));
+    TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+    pause.inline = false;
+    try (GistClient client = TestSupport.clientBuilder(server.baseUrl(), 1, pause).build()) {
+      CompletableFuture<JsonNode> future = client.contacts().createAsync(java.util.Map.of("name", "Ada"));
+      assertTrue(pause.awaitScheduled(5, TimeUnit.SECONDS));
+      future.orTimeout(10, TimeUnit.MILLISECONDS);
+      ExecutionException failure = assertThrows(ExecutionException.class,
+          () -> future.get(5, TimeUnit.SECONDS));
+      assertInstanceOf(java.util.concurrent.TimeoutException.class, failure.getCause());
+      pause.runQueued();
+      Thread.sleep(100);
+      server.verify(1, postRequestedFor(urlEqualTo("/contacts")));
+      assertTrue(pause.allHandlesCancelled());
+    }
+  }
+
+  @Test
+  void externalCompletionStopsDirectTransportRetry() throws Exception {
+    server.stubFor(get(urlEqualTo("/token/info")).willReturn(aResponse().withStatus(429)));
+    TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+    pause.inline = false;
+    try (GistClient client = TestSupport.clientBuilder(server.baseUrl(), 1, pause).build()) {
+      CompletableFuture<JsonNode> future = client.tokenInfoAsync();
+      assertTrue(pause.awaitScheduled(5, TimeUnit.SECONDS));
+      assertTrue(future.complete(null));
+      pause.runQueued();
+      Thread.sleep(100);
+      server.verify(1, getRequestedFor(urlEqualTo("/token/info")));
+      assertTrue(pause.allHandlesCancelled());
+    }
   }
 
   @Test

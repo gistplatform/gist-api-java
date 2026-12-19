@@ -117,7 +117,7 @@ Invalid options fail before any I/O with `IllegalArgumentException`:
 
 - The token is trimmed and one leading case-insensitive `Bearer` token plus separating whitespace is removed; it must then be non-empty printable ASCII (`U+0021` through `U+007E`) with no spaces or control characters. Invalid tokens are never echoed in the error message.
 - `baseUrl` must be an absolute `http` or `https` URL with a non-empty host and optional port; credentials, query strings, fragments and malformed URLs are rejected. HTTP redirects are not followed; a 3xx response raises plain `ApiError`.
-- Both timeouts must be positive and non-null. `openTimeout` applies to connection establishment and `readTimeout` to reading the response, including a stalled response body. `maxRetries` must be a non-negative integer.
+- Both timeouts must be positive and non-null. `openTimeout` applies to connection establishment. System DNS resolution can block the calling thread outside this timeout, including on async calls. `readTimeout` applies to reading the response, including a stalled response body. `maxRetries` must be a non-negative integer.
 
 The HTTP client does not follow redirects or perform hidden transport retries; the SDK owns the whole attempt budget. See [Retries](#retries).
 
@@ -779,6 +779,8 @@ The client makes at most `maxRetries` extra attempts per call (default `2`, so a
 A write that may have reached the server is never replayed: read timeouts, resets, lost responses and 502/503/504 on POST, PATCH or DELETE raise immediately (a POST receiving 503 makes exactly one request). 429 is safe to retry on every verb because rate-limited requests do not execute in the app. 429 delay uses the rate-limit reset timestamp until it is capped at 10 seconds; absent, invalid or past reset headers use the 1, 2, 4, 8, 10-second fallback. All delays are capped at 10 seconds.
 
 ## Thread safety
+
+Cancelling or timing out the future returned by an SDK method stops pending retries and attempts to cancel in-flight work. A timeout cannot undo a write the server already received. Check its outcome before resubmitting. A timeout on a separate dependent stage does not cancel the original future.
 
 One `GistClient` can be shared across threads. Resource readers are cached and hold no per-request mutable state, requests use the client's Apache HttpClient 5 pool independently, and token/configuration state is isolated per client. Caller maps, lists and nested values are never mutated; bodies and next-page requests snapshot their input so later caller changes cannot affect retries or pagination. Each `Page` is a snapshot of one response; closing a client cancels active operations, so keep the client open until all futures/pages have finished using it.
 
