@@ -45,8 +45,12 @@ class SubscriptionTypesTest {
     }
   }
 
+  @org.junit.jupiter.api.AutoClose
+  private GistClient defaultClient;
+
   @BeforeEach
   void reset() {
+    defaultClient = client();
     server.resetAll();
   }
 
@@ -94,8 +98,8 @@ class SubscriptionTypesTest {
                 + "\"pages\":{}}")));
     for (boolean async : new boolean[] {false, true}) {
       Page page = async
-          ? awaitPage(client().subscriptionTypes().listAsync())
-          : client().subscriptionTypes().list();
+          ? awaitPage(defaultClient.subscriptionTypes().listAsync())
+          : defaultClient.subscriptionTypes().list();
       assertEquals(1, page.size());
       assertEquals(Json.parse("{\"id\":1,\"name\":\"Newsletter\"}"), page.get(0));
       assertEquals(0, page.pages().size());
@@ -112,8 +116,8 @@ class SubscriptionTypesTest {
             .withBody("{\"subscription_type\":{\"id\":5,\"name\":\"Newsletter\"}}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client().subscriptionTypes().findAsync(5))
-          : client().subscriptionTypes().find(5);
+          ? await(defaultClient.subscriptionTypes().findAsync(5))
+          : defaultClient.subscriptionTypes().find(5);
       assertEquals(Json.parse("{\"id\":5,\"name\":\"Newsletter\"}"), result);
     }
     server.verify(2, getRequestedFor(urlEqualTo("/subscription_types/5")));
@@ -133,8 +137,8 @@ class SubscriptionTypesTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client().subscriptionTypes().subscribeAsync(5, attrs))
-          : client().subscriptionTypes().subscribe(5, attrs);
+          ? await(defaultClient.subscriptionTypes().subscribeAsync(5, attrs))
+          : defaultClient.subscriptionTypes().subscribe(5, attrs);
       assertEquals(Json.parse(response), result);
     }
     assertEquals(snapshot, attrs);
@@ -158,11 +162,11 @@ class SubscriptionTypesTest {
       first.put("email", "a@x.com");
       Map<String, Object> second = TestSupport.map("email", "a@x.com");
       JsonNode firstResult = async
-          ? await(client().subscriptionTypes().subscribeAsync(5, first))
-          : client().subscriptionTypes().subscribe(5, first);
+          ? await(defaultClient.subscriptionTypes().subscribeAsync(5, first))
+          : defaultClient.subscriptionTypes().subscribe(5, first);
       JsonNode secondResult = async
-          ? await(client().subscriptionTypes().subscribeAsync(5, second))
-          : client().subscriptionTypes().subscribe(5, second);
+          ? await(defaultClient.subscriptionTypes().subscribeAsync(5, second))
+          : defaultClient.subscriptionTypes().subscribe(5, second);
       assertEquals(Json.parse(response), firstResult);
       assertEquals(Json.parse(response), secondResult);
       assertEquals(TestSupport.map("email", "a@x.com"), first);
@@ -186,8 +190,8 @@ class SubscriptionTypesTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client().subscriptionTypes().subscribeAsync(5, attrs))
-          : client().subscriptionTypes().subscribe(5, attrs);
+          ? await(defaultClient.subscriptionTypes().subscribeAsync(5, attrs))
+          : defaultClient.subscriptionTypes().subscribe(5, attrs);
       assertEquals(Json.parse(response), result);
     }
     assertEquals(snapshot, attrs);
@@ -210,8 +214,8 @@ class SubscriptionTypesTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client().subscriptionTypes().unsubscribeAsync(5, attrs))
-          : client().subscriptionTypes().unsubscribe(5, attrs);
+          ? await(defaultClient.subscriptionTypes().unsubscribeAsync(5, attrs))
+          : defaultClient.subscriptionTypes().unsubscribe(5, attrs);
       assertEquals(Json.parse(response), result);
     }
     assertEquals(snapshot, attrs);
@@ -233,8 +237,8 @@ class SubscriptionTypesTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client().subscriptionTypes().unsubscribeAsync(5, attrs))
-          : client().subscriptionTypes().unsubscribe(5, attrs);
+          ? await(defaultClient.subscriptionTypes().unsubscribeAsync(5, attrs))
+          : defaultClient.subscriptionTypes().unsubscribe(5, attrs);
       assertEquals(Json.parse(response), result);
     }
     assertEquals(snapshot, attrs);
@@ -264,8 +268,7 @@ class SubscriptionTypesTest {
           () -> client.subscriptionTypes().unsubscribeAsync(null, attrs),
           "id is required");
     }
-    server.verify(0, getRequestedFor(urlEqualTo("/subscription_types")));
-    server.verify(0, postRequestedFor(urlEqualTo("/subscription_types/5")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -274,14 +277,14 @@ class SubscriptionTypesTest {
         .willReturn(aResponse().withStatus(200).withBody("{\"errors\":[\"x\"]}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode subscribed = async
-          ? await(client().subscriptionTypes().subscribeAsync(
+          ? await(defaultClient.subscriptionTypes().subscribeAsync(
               5, TestSupport.map("email", "a@x.com")))
-          : client().subscriptionTypes().subscribe(5, TestSupport.map("email", "a@x.com"));
+          : defaultClient.subscriptionTypes().subscribe(5, TestSupport.map("email", "a@x.com"));
       assertEquals(Json.parse("{\"errors\":[\"x\"]}"), subscribed);
       JsonNode unsubscribed = async
-          ? await(client().subscriptionTypes().unsubscribeAsync(
+          ? await(defaultClient.subscriptionTypes().unsubscribeAsync(
               5, TestSupport.map("email", "a@x.com")))
-          : client().subscriptionTypes().unsubscribe(5, TestSupport.map("email", "a@x.com"));
+          : defaultClient.subscriptionTypes().unsubscribe(5, TestSupport.map("email", "a@x.com"));
       assertEquals(Json.parse("{\"errors\":[\"x\"]}"), unsubscribed);
     }
     server.verify(4, postRequestedFor(urlEqualTo("/subscription_types/5")));
@@ -293,8 +296,8 @@ class SubscriptionTypesTest {
         .willReturn(aResponse().withStatus(200).withBody("{\"id\":1}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client().subscriptionTypes().subscribeAsync(5, null))
-          : client().subscriptionTypes().subscribe(5, null);
+          ? await(defaultClient.subscriptionTypes().subscribeAsync(5, null))
+          : defaultClient.subscriptionTypes().subscribe(5, null);
       assertEquals(Json.parse("{\"id\":1}"), result);
     }
     server.verify(2, postRequestedFor(urlEqualTo("/subscription_types/5"))

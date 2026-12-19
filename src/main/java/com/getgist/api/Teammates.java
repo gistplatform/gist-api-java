@@ -37,6 +37,6 @@ public final class Teammates extends Resource {
 
   private static Map<String, Object> emailQuery(Map<String, ?> lookup) {
     Object email = lookup == null ? null : lookup.get("email");
-    return Collections.singletonMap("email", requireNotBlank("email", email));
+    return Collections.singletonMap("email", requireLookup("email", email, false));
   }
 }

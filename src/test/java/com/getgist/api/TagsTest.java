@@ -52,8 +52,12 @@ class TagsTest {
     }
   }
 
+  @org.junit.jupiter.api.AutoClose
+  private GistClient defaultClient;
+
   @BeforeEach
   void reset() {
+    defaultClient = client(0);
     server.resetAll();
   }
 
@@ -109,8 +113,8 @@ class TagsTest {
     Map<String, Object> query = TestSupport.map("page", 2);
     for (boolean async : new boolean[] {false, true}) {
       Page page = async
-          ? awaitPage(client(0).tags().listAsync(query))
-          : client(0).tags().list(query);
+          ? awaitPage(defaultClient.tags().listAsync(query))
+          : defaultClient.tags().list(query);
       assertEquals(1, page.size());
       assertEquals(Json.parse("{\"id\":1,\"name\":\"VIP\"}"), page.get(0));
       assertEquals(0, page.pages().size());
@@ -124,7 +128,7 @@ class TagsTest {
     server.stubFor(get(urlEqualTo("/tags"))
         .willReturn(aResponse().withStatus(200).withBody("{\"tags\":[],\"page\":{}}")));
     for (boolean async : new boolean[] {false, true}) {
-      Page page = async ? awaitPage(client(0).tags().listAsync()) : client(0).tags().list();
+      Page page = async ? awaitPage(defaultClient.tags().listAsync()) : defaultClient.tags().list();
       assertTrue(page.isEmpty());
     }
     server.verify(2, getRequestedFor(urlEqualTo("/tags")));
@@ -141,8 +145,8 @@ class TagsTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode tag = async
-          ? await(client(0).tags().createAsync(attrs))
-          : client(0).tags().create(attrs);
+          ? await(defaultClient.tags().createAsync(attrs))
+          : defaultClient.tags().create(attrs);
       assertEquals(Json.parse("{\"id\":4,\"name\":\"VIP\"}"), tag);
     }
     assertEquals(snapshot, attrs);
@@ -167,7 +171,7 @@ class TagsTest {
           () -> client.tags().createAsync(missing),
           "name is required");
     }
-    server.verify(0, postRequestedFor(urlEqualTo("/tags")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -181,8 +185,8 @@ class TagsTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode tag = async
-          ? await(client(0).tags().updateAsync(5, attrs))
-          : client(0).tags().update(5, attrs);
+          ? await(defaultClient.tags().updateAsync(5, attrs))
+          : defaultClient.tags().update(5, attrs);
       assertEquals(Json.parse("{\"id\":5,\"name\":\"VIP\"}"), tag);
     }
     assertEquals(snapshot, attrs);
@@ -204,7 +208,7 @@ class TagsTest {
           () -> client.tags().updateAsync("  ", attrs),
           "id is required");
     }
-    server.verify(0, postRequestedFor(urlEqualTo("/tags")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -217,7 +221,7 @@ class TagsTest {
           () -> client.tags().updateAsync(5, attrs),
           "name is required");
     }
-    server.verify(0, postRequestedFor(urlEqualTo("/tags")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -235,8 +239,8 @@ class TagsTest {
     Map<String, Object> contactSnapshot = new LinkedHashMap<>(contact);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode tag = async
-          ? await(client(0).tags().tagContactsAsync(attrs))
-          : client(0).tags().tagContacts(attrs);
+          ? await(defaultClient.tags().tagContactsAsync(attrs))
+          : defaultClient.tags().tagContacts(attrs);
       assertEquals(Json.parse("{\"id\":5,\"name\":\"VIP\"}"), tag);
     }
     assertEquals(contactSnapshot, contact);
@@ -258,8 +262,8 @@ class TagsTest {
         "name", "VIP", "contacts", List.of(TestSupport.map("email", "a@x.com")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode tag = async
-          ? await(client(0).tags().tagContactsAsync(attrs))
-          : client(0).tags().tagContacts(attrs);
+          ? await(defaultClient.tags().tagContactsAsync(attrs))
+          : defaultClient.tags().tagContacts(attrs);
       assertEquals(Json.parse("{\"id\":5,\"name\":\"VIP\"}"), tag);
     }
     server.verify(2, postRequestedFor(urlEqualTo("/tags"))
@@ -282,8 +286,8 @@ class TagsTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode tag = async
-          ? await(client(0).tags().tagContactsAsync(attrs))
-          : client(0).tags().tagContacts(attrs);
+          ? await(defaultClient.tags().tagContactsAsync(attrs))
+          : defaultClient.tags().tagContacts(attrs);
       assertEquals(Json.parse("{\"id\":5,\"name\":\"VIP\"}"), tag);
     }
     assertEquals(snapshot, attrs);
@@ -303,7 +307,7 @@ class TagsTest {
           () -> client.tags().tagContactsAsync(attrs),
           "contacts must be a non-empty array");
     }
-    server.verify(0, postRequestedFor(urlEqualTo("/tags")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -317,7 +321,7 @@ class TagsTest {
           () -> client.tags().tagContactsAsync(attrs),
           "each contact must be a map");
     }
-    server.verify(0, postRequestedFor(urlEqualTo("/tags")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -331,7 +335,7 @@ class TagsTest {
           () -> client.tags().tagContactsAsync(attrs),
           "name is required");
     }
-    server.verify(0, postRequestedFor(urlEqualTo("/tags")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -349,8 +353,8 @@ class TagsTest {
     Map<String, Object> attrsSnapshot = new LinkedHashMap<>(attrs);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode tag = async
-          ? await(client(0).tags().untagContactsAsync(attrs))
-          : client(0).tags().untagContacts(attrs);
+          ? await(defaultClient.tags().untagContactsAsync(attrs))
+          : defaultClient.tags().untagContacts(attrs);
       assertEquals(Json.parse("{\"id\":5,\"name\":\"VIP\"}"), tag);
     }
     assertEquals(TestSupport.map("email", "a@x.com"), contact);
@@ -379,8 +383,8 @@ class TagsTest {
     Map<String, Object> attrs = TestSupport.map("name", "VIP", "contacts", contacts);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode tag = async
-          ? await(client(0).tags().untagContactsAsync(attrs))
-          : client(0).tags().untagContacts(attrs);
+          ? await(defaultClient.tags().untagContactsAsync(attrs))
+          : defaultClient.tags().untagContacts(attrs);
       assertEquals(Json.parse("{\"id\":5,\"name\":\"VIP\"}"), tag);
     }
     assertEquals(TestSupport.map("email", "a@x.com"), first);
@@ -403,7 +407,7 @@ class TagsTest {
           () -> client.tags().untagContactsAsync(attrs),
           "contacts must be a non-empty array");
     }
-    server.verify(0, postRequestedFor(urlEqualTo("/tags")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -417,7 +421,7 @@ class TagsTest {
           () -> client.tags().untagContactsAsync(attrs),
           "each contact must be a map");
     }
-    server.verify(0, postRequestedFor(urlEqualTo("/tags")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -428,8 +432,8 @@ class TagsTest {
             .withBody("{\"tag\":{\"id\":5,\"deleted\":true}}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).tags().deleteAsync(5))
-          : client(0).tags().delete(5);
+          ? await(defaultClient.tags().deleteAsync(5))
+          : defaultClient.tags().delete(5);
       assertEquals(Json.parse("{\"id\":5,\"deleted\":true}"), result);
     }
     List<LoggedRequest> requests = server.findAll(deleteRequestedFor(urlEqualTo("/tags/5")));
@@ -451,7 +455,7 @@ class TagsTest {
             "id is required");
       }
     }
-    server.verify(0, deleteRequestedFor(urlEqualTo("/tags")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -489,8 +493,8 @@ class TagsTest {
     Map<String, Object> attrs = TestSupport.map("name", "VIP", "id", 99, "extra", "x");
     for (boolean async : new boolean[] {false, true}) {
       JsonNode tag = async
-          ? await(client(0).tags().createAsync(attrs))
-          : client(0).tags().create(attrs);
+          ? await(defaultClient.tags().createAsync(attrs))
+          : defaultClient.tags().create(attrs);
       assertEquals(Json.parse("{\"id\":4,\"name\":\"VIP\"}"), tag);
     }
     server.verify(2, postRequestedFor(urlEqualTo("/tags"))
@@ -507,8 +511,8 @@ class TagsTest {
         TestSupport.map("name", "VIP", "id", 999, "extra", "x");
     for (boolean async : new boolean[] {false, true}) {
       JsonNode tag = async
-          ? await(client(0).tags().updateAsync(5, attrs))
-          : client(0).tags().update(5, attrs);
+          ? await(defaultClient.tags().updateAsync(5, attrs))
+          : defaultClient.tags().update(5, attrs);
       assertEquals(Json.parse("{\"id\":5,\"name\":\"VIP\"}"), tag);
     }
     server.verify(2, postRequestedFor(urlEqualTo("/tags"))
@@ -527,6 +531,6 @@ class TagsTest {
           () -> client.tags().tagContactsAsync(attrs),
           "id is required");
     }
-    server.verify(0, postRequestedFor(urlEqualTo("/tags")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 }

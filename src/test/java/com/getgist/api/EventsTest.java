@@ -42,8 +42,12 @@ class EventsTest {
     }
   }
 
+  @org.junit.jupiter.api.AutoClose
+  private GistClient defaultClient;
+
   @BeforeEach
   void reset() {
+    defaultClient = client();
     server.resetAll();
   }
 
@@ -70,8 +74,8 @@ class EventsTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(query);
     for (boolean async : new boolean[] {false, true}) {
       Page page = async
-          ? awaitPage(client().events().listAsync(query))
-          : client().events().list(query);
+          ? awaitPage(defaultClient.events().listAsync(query))
+          : defaultClient.events().list(query);
       assertEquals(1, page.size());
       assertEquals(Json.parse("{\"id\":1,\"name\":\"signup\"}"), page.get(0));
       assertEquals(0, page.pages().size());
@@ -88,7 +92,7 @@ class EventsTest {
         .willReturn(aResponse().withStatus(200)
             .withBody("{\"events\":[],\"pages\":{}}")));
     for (boolean async : new boolean[] {false, true}) {
-      Page page = async ? awaitPage(client().events().listAsync()) : client().events().list();
+      Page page = async ? awaitPage(defaultClient.events().listAsync()) : defaultClient.events().list();
       assertTrue(page.isEmpty());
       assertEquals(0, page.pages().size());
     }
@@ -107,8 +111,8 @@ class EventsTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode event = async
-          ? await(client().events().trackAsync(attrs))
-          : client().events().track(attrs);
+          ? await(defaultClient.events().trackAsync(attrs))
+          : defaultClient.events().track(attrs);
       assertEquals(Json.parse("{\"id\":8,\"event_name\":\"signup\"}"), event);
     }
     assertEquals(snapshot, attrs);
@@ -135,8 +139,8 @@ class EventsTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client().events().trackAsync(attrs))
-          : client().events().track(attrs);
+          ? await(defaultClient.events().trackAsync(attrs))
+          : defaultClient.events().track(attrs);
       assertEquals(Json.parse("{\"id\":8}"), result);
     }
     assertEquals(snapshot, attrs);

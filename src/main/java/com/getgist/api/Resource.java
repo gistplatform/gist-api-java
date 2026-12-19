@@ -52,18 +52,17 @@ public abstract class Resource {
     return Request.encodePathSegment(segment);
   }
 
-  protected static Object requireNotBlank(String name, Object value) {
-    if (value == null) {
+  protected static Object requireLookup(String name, Object value, boolean allowInteger) {
+    if (value == null || (value instanceof String && !TextScrubber.isUsableString((String) value))) {
       throw new IllegalArgumentException(name + " must not be blank");
     }
     if (value instanceof String) {
-      if (!TextScrubber.isUsableString((String) value)) {
-        throw new IllegalArgumentException(name + " must not be blank");
-      }
-    } else if (String.valueOf(value).trim().isEmpty()) {
-      throw new IllegalArgumentException(name + " must not be blank");
+      return value;
     }
-    return value;
+    if (allowInteger) {
+      return HttpEncoding.requireId(value, name);
+    }
+    throw new IllegalArgumentException(name + " is invalid");
   }
 
   protected static Map<String, Object> requireExactlyOne(
@@ -75,10 +74,7 @@ public abstract class Resource {
       if (value == null) {
         continue;
       }
-      if (value instanceof String && !TextScrubber.isUsableString((String) value)) {
-        throw new IllegalArgumentException(name + " must not be blank");
-      }
-      provided.put(name, value);
+      provided.put(name, requireLookup(name, value, "user_id".equals(name)));
     }
     if (provided.size() != 1) {
       throw new IllegalArgumentException("pass exactly one of " + String.join(" or ", names));

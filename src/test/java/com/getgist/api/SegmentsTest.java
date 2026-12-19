@@ -43,8 +43,12 @@ class SegmentsTest {
     }
   }
 
+  @org.junit.jupiter.api.AutoClose
+  private GistClient defaultClient;
+
   @BeforeEach
   void reset() {
+    defaultClient = client(0);
     server.resetAll();
   }
 
@@ -94,8 +98,8 @@ class SegmentsTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(query);
     for (boolean async : new boolean[] {false, true}) {
       Page page = async
-          ? awaitPage(client(0).segments().listAsync(query))
-          : client(0).segments().list(query);
+          ? awaitPage(defaultClient.segments().listAsync(query))
+          : defaultClient.segments().list(query);
       assertEquals(1, page.size());
       assertEquals(Json.parse("{\"id\":1,\"name\":\"Active\"}"), page.get(0));
       assertEquals(0, page.pages().size());
@@ -112,8 +116,8 @@ class SegmentsTest {
         .willReturn(aResponse().withStatus(200).withBody("{\"segments\":[],\"pages\":{}}")));
     for (boolean async : new boolean[] {false, true}) {
       Page page = async
-          ? awaitPage(client(0).segments().listAsync())
-          : client(0).segments().list();
+          ? awaitPage(defaultClient.segments().listAsync())
+          : defaultClient.segments().list();
       assertTrue(page.isEmpty());
     }
     server.verify(2, getRequestedFor(urlEqualTo("/segments")));
@@ -129,8 +133,8 @@ class SegmentsTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(query);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).segments().findAsync(7, query))
-          : client(0).segments().find(7, query);
+          ? await(defaultClient.segments().findAsync(7, query))
+          : defaultClient.segments().find(7, query);
       assertEquals(Json.parse("{\"id\":7,\"name\":\"Active\"}"), result);
     }
     assertEquals(snapshot, query);
@@ -144,8 +148,8 @@ class SegmentsTest {
             .withBody("{\"segment\":{\"id\":7,\"name\":\"Active\"}}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).segments().findAsync(7))
-          : client(0).segments().find(7);
+          ? await(defaultClient.segments().findAsync(7))
+          : defaultClient.segments().find(7);
       assertEquals(Json.parse("{\"id\":7,\"name\":\"Active\"}"), result);
     }
     server.verify(2, getRequestedFor(urlEqualTo("/segments/7")));
@@ -189,8 +193,7 @@ class SegmentsTest {
           () -> client.segments().findAsync(" "),
           "id is required");
     }
-    server.verify(0, getRequestedFor(urlEqualTo("/segments/7")));
-    server.verify(0, getRequestedFor(urlEqualTo("/segments")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -200,9 +203,9 @@ class SegmentsTest {
             .withBody("{\"segment\":{\"id\":7,\"name\":\"Active\"}}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).segments().findAsync(
+          ? await(defaultClient.segments().findAsync(
               7, TestSupport.map("include_count", false)))
-          : client(0).segments().find(7, TestSupport.map("include_count", false));
+          : defaultClient.segments().find(7, TestSupport.map("include_count", false));
       assertEquals(Json.parse("{\"id\":7,\"name\":\"Active\"}"), result);
     }
     server.verify(2, getRequestedFor(urlEqualTo("/segments/7?include_count=false")));

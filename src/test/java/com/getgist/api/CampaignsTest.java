@@ -46,8 +46,12 @@ class CampaignsTest {
     }
   }
 
+  @org.junit.jupiter.api.AutoClose
+  private GistClient defaultClient;
+
   @BeforeEach
   void reset() {
+    defaultClient = client(0);
     server.resetAll();
   }
 
@@ -100,8 +104,8 @@ class CampaignsTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(query);
     for (boolean async : new boolean[] {false, true}) {
       Page page = async
-          ? awaitPage(client(0).campaigns().listAsync(query))
-          : client(0).campaigns().list(query);
+          ? awaitPage(defaultClient.campaigns().listAsync(query))
+          : defaultClient.campaigns().list(query);
       assertEquals(1, page.size());
       assertEquals(Json.parse("{\"id\":1,\"name\":\"Launch\"}"), page.get(0));
       assertEquals(0, page.pages().size());
@@ -117,8 +121,8 @@ class CampaignsTest {
         .willReturn(aResponse().withStatus(200).withBody("{\"campaigns\":[],\"pages\":{}}")));
     for (boolean async : new boolean[] {false, true}) {
       Page page = async
-          ? awaitPage(client(0).campaigns().listAsync())
-          : client(0).campaigns().list();
+          ? awaitPage(defaultClient.campaigns().listAsync())
+          : defaultClient.campaigns().list();
       assertTrue(page.isEmpty());
     }
     server.verify(2, getRequestedFor(urlEqualTo("/campaigns")));
@@ -132,8 +136,8 @@ class CampaignsTest {
             .withBody("{\"campaign\":{\"id\":9,\"name\":\"Launch\"}}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).campaigns().findAsync(9))
-          : client(0).campaigns().find(9);
+          ? await(defaultClient.campaigns().findAsync(9))
+          : defaultClient.campaigns().find(9);
       assertEquals(Json.parse("{\"id\":9,\"name\":\"Launch\"}"), result);
     }
     server.verify(2, getRequestedFor(urlEqualTo("/campaigns/9")));
@@ -151,8 +155,8 @@ class CampaignsTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).campaigns().subscribeAsync(39, attrs))
-          : client(0).campaigns().subscribe(39, attrs);
+          ? await(defaultClient.campaigns().subscribeAsync(39, attrs))
+          : defaultClient.campaigns().subscribe(39, attrs);
       assertEquals(Json.parse(response), result);
     }
     assertEquals(snapshot, attrs);
@@ -173,8 +177,8 @@ class CampaignsTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).campaigns().subscribeAsync(39, attrs))
-          : client(0).campaigns().subscribe(39, attrs);
+          ? await(defaultClient.campaigns().subscribeAsync(39, attrs))
+          : defaultClient.campaigns().subscribe(39, attrs);
       assertEquals(Json.parse(response), result);
     }
     assertEquals(snapshot, attrs);
@@ -195,8 +199,8 @@ class CampaignsTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).campaigns().unsubscribeAsync(3, attrs))
-          : client(0).campaigns().unsubscribe(3, attrs);
+          ? await(defaultClient.campaigns().unsubscribeAsync(3, attrs))
+          : defaultClient.campaigns().unsubscribe(3, attrs);
       assertEquals(Json.parse(response), result);
     }
     assertEquals(snapshot, attrs);
@@ -218,8 +222,8 @@ class CampaignsTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).campaigns().unsubscribeAsync(3, attrs))
-          : client(0).campaigns().unsubscribe(3, attrs);
+          ? await(defaultClient.campaigns().unsubscribeAsync(3, attrs))
+          : defaultClient.campaigns().unsubscribe(3, attrs);
       assertEquals(Json.parse(response), result);
     }
     assertEquals(snapshot, attrs);
@@ -254,8 +258,7 @@ class CampaignsTest {
           () -> client.campaigns().unsubscribeAsync(" ", attrs),
           "id is required");
     }
-    server.verify(0, getRequestedFor(urlEqualTo("/campaigns")));
-    server.verify(0, postRequestedFor(urlEqualTo("/campaigns")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -266,8 +269,8 @@ class CampaignsTest {
     Map<String, Object> attrs = TestSupport.map("email", "a@example.com");
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).campaigns().subscribeAsync(3, attrs))
-          : client(0).campaigns().subscribe(3, attrs);
+          ? await(defaultClient.campaigns().subscribeAsync(3, attrs))
+          : defaultClient.campaigns().subscribe(3, attrs);
       assertEquals(Json.parse("{\"errors\":[\"x\"]}"), result);
     }
     server.verify(2, postRequestedFor(urlEqualTo("/campaigns")));
@@ -283,12 +286,12 @@ class CampaignsTest {
         .willReturn(aResponse().withStatus(200).withBody("{\"id\":3}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode subscribed = async
-          ? await(client(0).campaigns().subscribeAsync(3, null))
-          : client(0).campaigns().subscribe(3, null);
+          ? await(defaultClient.campaigns().subscribeAsync(3, null))
+          : defaultClient.campaigns().subscribe(3, null);
       assertEquals(Json.parse("{\"id\":3}"), subscribed);
       JsonNode unsubscribed = async
-          ? await(client(0).campaigns().unsubscribeAsync(3, null))
-          : client(0).campaigns().unsubscribe(3, null);
+          ? await(defaultClient.campaigns().unsubscribeAsync(3, null))
+          : defaultClient.campaigns().unsubscribe(3, null);
       assertEquals(Json.parse("{\"id\":3}"), unsubscribed);
     }
     server.verify(2, postRequestedFor(urlEqualTo("/campaigns"))
@@ -301,13 +304,13 @@ class CampaignsTest {
   void subscribeReturnsWholeBodyUnwrappedAndPreservesErrorsWithoutMarker() throws Exception {
     server.stubFor(post(urlEqualTo("/campaigns"))
         .willReturn(aResponse().withStatus(200)
-            .withBody("{\"campaign\":{\"id\":3},\"extra\":1}")));
+            .withBody("{\"campaign\":{\"id\":3},\"errors\":[\"x\"]}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).campaigns().subscribeAsync(
+          ? await(defaultClient.campaigns().subscribeAsync(
               3, TestSupport.map("email", "a@x.com")))
-          : client(0).campaigns().subscribe(3, TestSupport.map("email", "a@x.com"));
-      assertEquals(Json.parse("{\"campaign\":{\"id\":3},\"extra\":1}"), result);
+          : defaultClient.campaigns().subscribe(3, TestSupport.map("email", "a@x.com"));
+      assertEquals(Json.parse("{\"campaign\":{\"id\":3},\"errors\":[\"x\"]}"), result);
     }
     server.verify(2, postRequestedFor(urlEqualTo("/campaigns")));
   }

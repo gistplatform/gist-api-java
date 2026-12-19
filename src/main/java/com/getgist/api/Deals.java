@@ -74,7 +74,7 @@ public final class Deals extends Resource {
 
   private static Map<String, Object> findByQuery(Map<String, ?> lookup) {
     Object externalId = lookup == null ? null : lookup.get("external_id");
-    requireNotBlank("external_id", externalId);
+    requireLookup("external_id", externalId, true);
     Map<String, Object> query = new LinkedHashMap<>();
     query.put("external_id", externalId);
     return query;

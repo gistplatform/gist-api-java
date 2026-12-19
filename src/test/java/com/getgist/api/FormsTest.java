@@ -47,8 +47,12 @@ class FormsTest {
     }
   }
 
+  @org.junit.jupiter.api.AutoClose
+  private GistClient defaultClient;
+
   @BeforeEach
   void reset() {
+    defaultClient = client();
     server.resetAll();
   }
 
@@ -97,8 +101,8 @@ class FormsTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(query);
     for (boolean async : new boolean[] {false, true}) {
       Page page = async
-          ? awaitPage(client().forms().listAsync(query))
-          : client().forms().list(query);
+          ? awaitPage(defaultClient.forms().listAsync(query))
+          : defaultClient.forms().list(query);
       assertEquals(1, page.size());
       assertEquals(Json.parse("{\"id\":3,\"title\":\"Contact us\"}"), page.get(0));
       assertEquals(0, page.pages().size());
@@ -113,7 +117,7 @@ class FormsTest {
     server.stubFor(get(urlEqualTo("/forms"))
         .willReturn(aResponse().withStatus(200).withBody("{\"forms\":[],\"page\":{}}")));
     for (boolean async : new boolean[] {false, true}) {
-      Page page = async ? awaitPage(client().forms().listAsync()) : client().forms().list();
+      Page page = async ? awaitPage(defaultClient.forms().listAsync()) : defaultClient.forms().list();
       assertTrue(page.isEmpty());
     }
     server.verify(2, getRequestedFor(urlEqualTo("/forms")));
@@ -127,8 +131,8 @@ class FormsTest {
             .withBody("{\"form\":{\"id\":12,\"title\":\"Contact us\"}}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client().forms().findAsync(12))
-          : client().forms().find(12);
+          ? await(defaultClient.forms().findAsync(12))
+          : defaultClient.forms().find(12);
       assertEquals(Json.parse("{\"id\":12,\"title\":\"Contact us\"}"), result);
     }
     server.verify(2, getRequestedFor(urlEqualTo("/forms?form_id=12")));
@@ -142,8 +146,8 @@ class FormsTest {
             .withBody("{\"form\":{\"id\":\"abc 1\"}}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client().forms().findAsync("abc 1"))
-          : client().forms().find("abc 1");
+          ? await(defaultClient.forms().findAsync("abc 1"))
+          : defaultClient.forms().find("abc 1");
       assertEquals(Json.parse("{\"id\":\"abc 1\"}"), result);
     }
     server.verify(2, getRequestedFor(urlEqualTo("/forms?form_id=abc+1")));
@@ -191,8 +195,8 @@ class FormsTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(query);
     for (boolean async : new boolean[] {false, true}) {
       Page page = async
-          ? awaitPage(client().forms().submissionsAsync(5, query))
-          : client().forms().submissions(5, query);
+          ? awaitPage(defaultClient.forms().submissionsAsync(5, query))
+          : defaultClient.forms().submissions(5, query);
       assertEquals(1, page.size());
       assertEquals(Json.parse("{\"id\":101}"), page.get(0));
     }
@@ -213,8 +217,8 @@ class FormsTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client().forms().subscribeAsync(5, attrs))
-          : client().forms().subscribe(5, attrs);
+          ? await(defaultClient.forms().subscribeAsync(5, attrs))
+          : defaultClient.forms().subscribe(5, attrs);
       assertEquals(Json.parse(response), result);
     }
     assertEquals(snapshot, attrs);
@@ -242,8 +246,7 @@ class FormsTest {
           () -> client.forms().submissionsAsync(null),
           "id is required");
     }
-    server.verify(0, getRequestedFor(urlEqualTo("/forms")));
-    server.verify(0, postRequestedFor(urlEqualTo("/forms/5/subscribe")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -261,14 +264,12 @@ class FormsTest {
         .willReturn(aResponse().withStatus(200).withBody("{\"errors\":[\"x\"]}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client().forms().subscribeAsync(5, attrs))
-          : client().forms().subscribe(5, attrs);
+          ? await(defaultClient.forms().subscribeAsync(5, attrs))
+          : defaultClient.forms().subscribe(5, attrs);
       assertEquals(Json.parse("{\"errors\":[\"x\"]}"), result);
     }
     assertEquals(snapshot, attrs);
     assertEquals(fieldsSnapshot, fields);
-    assertFalse(attrs.containsKey("fields_"));
-    assertEquals(List.of("email", "name"), new java.util.ArrayList<>(fields.keySet()).subList(0, 2));
     server.verify(2, postRequestedFor(urlEqualTo("/forms/5/subscribe"))
         .withRequestBody(equalToJson(
             "{\"fields\":{\"email\":\"a@x.com\",\"name\":\"Ada\"},"

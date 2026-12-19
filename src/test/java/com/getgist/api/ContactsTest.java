@@ -53,8 +53,12 @@ class ContactsTest {
     }
   }
 
+  @org.junit.jupiter.api.AutoClose
+  private GistClient defaultClient;
+
   @BeforeEach
   void reset() {
+    defaultClient = client(0);
     server.resetAll();
   }
 
@@ -98,6 +102,19 @@ class ContactsTest {
   }
 
   @Test
+  void lookupCannotExpandToZeroOrMultipleIdentifiers() throws Exception {
+    for (Object value : java.util.List.of(java.util.List.of(), new String[0],
+        java.util.List.of("a", "b"), true, new StringBuilder(" "))) {
+      Map<String, Object> lookup = TestSupport.map("email", value);
+      assertInvalid(() -> defaultClient.contacts().deleteBy(lookup),
+          () -> defaultClient.contacts().deleteByAsync(lookup), "email is invalid");
+      assertInvalid(() -> defaultClient.contacts().findBy(lookup),
+          () -> defaultClient.contacts().findByAsync(lookup), "email is invalid");
+    }
+    assertEquals(0, server.getAllServeEvents().size());
+  }
+
+  @Test
   @Tag("RES-068")
   void listRequestsQueryParamsAndReturnsPage() throws Exception {
     String body = "{\"contacts\":[{\"id\":1,\"email\":\"a@example.com\"}],\"pages\":{}}";
@@ -107,8 +124,8 @@ class ContactsTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(query);
     for (boolean async : new boolean[] {false, true}) {
       Page page = async
-          ? awaitPage(client(0).contacts().listAsync(query))
-          : client(0).contacts().list(query);
+          ? awaitPage(defaultClient.contacts().listAsync(query))
+          : defaultClient.contacts().list(query);
       assertEquals(1, page.size());
       assertFalse(page.isEmpty());
       assertEquals(Json.parse("{\"id\":1,\"email\":\"a@example.com\"}"), page.get(0));
@@ -124,7 +141,7 @@ class ContactsTest {
     server.stubFor(get(urlEqualTo("/contacts"))
         .willReturn(aResponse().withStatus(200).withBody("{\"contacts\":[],\"pages\":{}}")));
     for (boolean async : new boolean[] {false, true}) {
-      Page page = async ? awaitPage(client(0).contacts().listAsync()) : client(0).contacts().list();
+      Page page = async ? awaitPage(defaultClient.contacts().listAsync()) : defaultClient.contacts().list();
       assertTrue(page.isEmpty());
       assertEquals(0, page.pages().size());
     }
@@ -139,8 +156,8 @@ class ContactsTest {
             .withBody("{\"contact\":{\"id\":5,\"email\":\"a@example.com\"}}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode contact = async
-          ? await(client(0).contacts().findAsync(5))
-          : client(0).contacts().find(5);
+          ? await(defaultClient.contacts().findAsync(5))
+          : defaultClient.contacts().find(5);
       assertEquals(Json.parse("{\"id\":5,\"email\":\"a@example.com\"}"), contact);
     }
     server.verify(2, getRequestedFor(urlEqualTo("/contacts/5")));
@@ -157,8 +174,7 @@ class ContactsTest {
             "id is required");
       }
     }
-    server.verify(0, getRequestedFor(urlEqualTo("/contacts/5")));
-    server.verify(0, getRequestedFor(urlEqualTo("/contacts")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -187,8 +203,8 @@ class ContactsTest {
         .willReturn(aResponse().withStatus(200).withBody("{\"contact\":{\"id\":\"a b\"}}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).contacts().findAsync("a b"))
-          : client(0).contacts().find("a b");
+          ? await(defaultClient.contacts().findAsync("a b"))
+          : defaultClient.contacts().find("a b");
       assertEquals(Json.parse("{\"id\":\"a b\"}"), result);
     }
     server.verify(2, getRequestedFor(urlEqualTo("/contacts/a%20b")));
@@ -201,8 +217,8 @@ class ContactsTest {
         .willReturn(aResponse().withStatus(200).withBody("{\"contact\":{\"id\":\"a/b\"}}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).contacts().findAsync("a/b"))
-          : client(0).contacts().find("a/b");
+          ? await(defaultClient.contacts().findAsync("a/b"))
+          : defaultClient.contacts().find("a/b");
       assertEquals(Json.parse("{\"id\":\"a/b\"}"), result);
     }
     server.verify(2, getRequestedFor(urlEqualTo("/contacts/a%2Fb")));
@@ -218,8 +234,8 @@ class ContactsTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(lookup);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).contacts().findByAsync(lookup))
-          : client(0).contacts().findBy(lookup);
+          ? await(defaultClient.contacts().findByAsync(lookup))
+          : defaultClient.contacts().findBy(lookup);
       assertEquals(Json.parse("{\"id\":7,\"email\":\"a+b@example.com\"}"), result);
     }
     assertEquals(snapshot, lookup);
@@ -235,8 +251,8 @@ class ContactsTest {
             .withBody("{\"contact\":{\"id\":7,\"user_id\":\"42\"}}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).contacts().findByAsync(TestSupport.map("user_id", 42)))
-          : client(0).contacts().findBy(TestSupport.map("user_id", 42));
+          ? await(defaultClient.contacts().findByAsync(TestSupport.map("user_id", 42)))
+          : defaultClient.contacts().findBy(TestSupport.map("user_id", 42));
       assertEquals(Json.parse("{\"id\":7,\"user_id\":\"42\"}"), result);
     }
     server.verify(2, getRequestedFor(urlEqualTo("/contacts?user_id=42")));
@@ -260,8 +276,7 @@ class ContactsTest {
           () -> client.contacts().findByAsync(null),
           "pass exactly one of email or user_id");
     }
-    server.verify(0, getRequestedFor(urlEqualTo("/contacts?email=a%40example.com")));
-    server.verify(0, getRequestedFor(urlEqualTo("/contacts?user_id=42")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -281,7 +296,7 @@ class ContactsTest {
           () -> client.contacts().findByAsync(TestSupport.map("user_id", "  ")),
           "user_id must not be blank");
     }
-    server.verify(0, getRequestedFor(urlEqualTo("/contacts")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -296,8 +311,8 @@ class ContactsTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode contact = async
-          ? await(client(0).contacts().createAsync(attrs))
-          : client(0).contacts().create(attrs);
+          ? await(defaultClient.contacts().createAsync(attrs))
+          : defaultClient.contacts().create(attrs);
       assertEquals(Json.parse("{\"id\":9,\"email\":\"x@example.com\"}"), contact);
     }
     assertEquals(snapshot, attrs);
@@ -318,8 +333,8 @@ class ContactsTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode contact = async
-          ? await(client(0).contacts().createAsync(attrs))
-          : client(0).contacts().create(attrs);
+          ? await(defaultClient.contacts().createAsync(attrs))
+          : defaultClient.contacts().create(attrs);
       assertEquals(Json.parse("{\"id\":9,\"email\":\"x@example.com\"}"), contact);
     }
     assertEquals(snapshot, attrs);
@@ -340,8 +355,8 @@ class ContactsTest {
     attrs.put("name", "B");
     for (boolean async : new boolean[] {false, true}) {
       JsonNode contact = async
-          ? await(client(0).contacts().createAsync(attrs))
-          : client(0).contacts().create(attrs);
+          ? await(defaultClient.contacts().createAsync(attrs))
+          : defaultClient.contacts().create(attrs);
       assertEquals(Json.parse("{\"id\":9,\"name\":\"B\"}"), contact);
     }
     assertEquals(TestSupport.map("name", "B"), attrs);
@@ -357,8 +372,8 @@ class ContactsTest {
             .withBody("{\"contact\":{\"id\":5,\"deleted\":true}}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).contacts().deleteAsync(5))
-          : client(0).contacts().delete(5);
+          ? await(defaultClient.contacts().deleteAsync(5))
+          : defaultClient.contacts().delete(5);
       assertEquals(Json.parse("{\"id\":5,\"deleted\":true}"), result);
     }
     List<LoggedRequest> requests =
@@ -379,7 +394,7 @@ class ContactsTest {
           () -> client.contacts().deleteAsync(null),
           "id is required");
     }
-    server.verify(0, deleteRequestedFor(urlEqualTo("/contacts")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -393,7 +408,7 @@ class ContactsTest {
             "id is invalid");
       }
     }
-    server.verify(0, deleteRequestedFor(urlEqualTo("/contacts")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -404,9 +419,9 @@ class ContactsTest {
             .withBody("{\"contact\":{\"id\":7,\"email\":\"a+b@example.com\"}}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).contacts().deleteByAsync(
+          ? await(defaultClient.contacts().deleteByAsync(
               TestSupport.map("email", "a+b@example.com")))
-          : client(0).contacts().deleteBy(TestSupport.map("email", "a+b@example.com"));
+          : defaultClient.contacts().deleteBy(TestSupport.map("email", "a+b@example.com"));
       assertEquals(Json.parse("{\"id\":7,\"email\":\"a+b@example.com\"}"), result);
     }
     List<LoggedRequest> requests = server.findAll(
@@ -426,8 +441,8 @@ class ContactsTest {
             .withBody("{\"contact\":{\"id\":7,\"user_id\":\"42\"}}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).contacts().deleteByAsync(TestSupport.map("user_id", 42)))
-          : client(0).contacts().deleteBy(TestSupport.map("user_id", 42));
+          ? await(defaultClient.contacts().deleteByAsync(TestSupport.map("user_id", 42)))
+          : defaultClient.contacts().deleteBy(TestSupport.map("user_id", 42));
       assertEquals(Json.parse("{\"id\":7,\"user_id\":\"42\"}"), result);
     }
     server.verify(2, deleteRequestedFor(urlEqualTo("/contacts?user_id=42")));
@@ -448,7 +463,7 @@ class ContactsTest {
               TestSupport.map("email", "a@example.com", "user_id", 42)),
           "pass exactly one of email or user_id");
     }
-    server.verify(0, deleteRequestedFor(urlEqualTo("/contacts")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -468,7 +483,7 @@ class ContactsTest {
           () -> client.contacts().deleteByAsync(TestSupport.map("user_id", " ")),
           "user_id must not be blank");
     }
-    server.verify(0, deleteRequestedFor(urlEqualTo("/contacts")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -488,8 +503,8 @@ class ContactsTest {
     List<Map<String, Object>> contactsSnapshot = new ArrayList<>(contacts);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).contacts().batchCreateAsync(payload))
-          : client(0).contacts().batchCreate(payload);
+          ? await(defaultClient.contacts().batchCreateAsync(payload))
+          : defaultClient.contacts().batchCreate(payload);
       assertEquals(Json.parse("{\"batch_id\":\"batch-1\",\"status\":\"queued\"}"), result);
     }
     assertEquals(snapshot, payload);
@@ -515,7 +530,7 @@ class ContactsTest {
           () -> client.contacts().batchCreateAsync(missing),
           "contacts must be an array");
     }
-    server.verify(0, postRequestedFor(urlEqualTo("/contacts/batch")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -554,8 +569,8 @@ class ContactsTest {
             .withBody("{\"batch_id\":\"batch-1\",\"status\":\"complete\"}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).contacts().batchStatusAsync("batch-1"))
-          : client(0).contacts().batchStatus("batch-1");
+          ? await(defaultClient.contacts().batchStatusAsync("batch-1"))
+          : defaultClient.contacts().batchStatus("batch-1");
       assertEquals(Json.parse("{\"batch_id\":\"batch-1\",\"status\":\"complete\"}"), result);
     }
     server.verify(2, getRequestedFor(urlEqualTo("/contacts/batch/batch-1")));
@@ -574,7 +589,7 @@ class ContactsTest {
           () -> client.contacts().batchStatusAsync("  "),
           "batch_id is required");
     }
-    server.verify(0, getRequestedFor(urlEqualTo("/contacts/batch")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -585,8 +600,8 @@ class ContactsTest {
             .withBody("{\"companies\":[{\"id\":21,\"name\":\"Acme\"}],\"pages\":{}}")));
     for (boolean async : new boolean[] {false, true}) {
       Page page = async
-          ? awaitPage(client(0).contacts().companiesAsync(5))
-          : client(0).contacts().companies(5);
+          ? awaitPage(defaultClient.contacts().companiesAsync(5))
+          : defaultClient.contacts().companies(5);
       assertEquals(1, page.size());
       assertEquals(Json.parse("{\"id\":21,\"name\":\"Acme\"}"), page.get(0));
       assertEquals(0, page.pages().size());
@@ -611,7 +626,7 @@ class ContactsTest {
           () -> client.contacts().companiesAsync("."),
           "contact_id is invalid");
     }
-    server.verify(0, getRequestedFor(urlEqualTo("/contacts")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -625,8 +640,8 @@ class ContactsTest {
     Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).contacts().addCompanyAsync(5, attrs))
-          : client(0).contacts().addCompany(5, attrs);
+          ? await(defaultClient.contacts().addCompanyAsync(5, attrs))
+          : defaultClient.contacts().addCompany(5, attrs);
       assertEquals(Json.parse("{\"id\":21,\"name\":\"Acme\"}"), result);
     }
     assertEquals(snapshot, attrs);
@@ -643,8 +658,8 @@ class ContactsTest {
             .withBody("{\"company\":{\"id\":21,\"external_id\":\"ext-1\"}}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).contacts().addCompanyAsync(5, TestSupport.map("external_id", "ext-1")))
-          : client(0).contacts().addCompany(5, TestSupport.map("external_id", "ext-1"));
+          ? await(defaultClient.contacts().addCompanyAsync(5, TestSupport.map("external_id", "ext-1")))
+          : defaultClient.contacts().addCompany(5, TestSupport.map("external_id", "ext-1"));
       assertEquals(Json.parse("{\"id\":21,\"external_id\":\"ext-1\"}"), result);
     }
     server.verify(2, postRequestedFor(urlEqualTo("/contacts/5/companies"))
@@ -668,8 +683,7 @@ class ContactsTest {
           () -> client.contacts().addCompanyAsync(".", TestSupport.map("id", 21)),
           "contact_id is invalid");
     }
-    server.verify(0, postRequestedFor(urlEqualTo("/contacts/5/companies")));
-    server.verify(0, postRequestedFor(urlEqualTo("/contacts//companies")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -699,8 +713,8 @@ class ContactsTest {
             .withBody("{\"company\":{\"id\":21,\"deleted\":true}}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).contacts().removeCompanyAsync(5, 21))
-          : client(0).contacts().removeCompany(5, 21);
+          ? await(defaultClient.contacts().removeCompanyAsync(5, 21))
+          : defaultClient.contacts().removeCompany(5, 21);
       assertEquals(Json.parse("{\"id\":21,\"deleted\":true}"), result);
     }
     List<LoggedRequest> requests =
@@ -727,7 +741,7 @@ class ContactsTest {
           () -> client.contacts().removeCompanyAsync(".", 21),
           "contact_id is invalid");
     }
-    server.verify(0, deleteRequestedFor(urlEqualTo("/contacts")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -745,7 +759,7 @@ class ContactsTest {
           () -> client.contacts().removeCompanyAsync(5, "."),
           "company_id is invalid");
     }
-    server.verify(0, deleteRequestedFor(urlEqualTo("/contacts")));
+    assertEquals(0, server.getAllServeEvents().size());
   }
 
   @Test
@@ -783,8 +797,8 @@ class ContactsTest {
             .withBody("{\"contact\":{\"id\":5},\"errors\":[\"ignored\"]}")));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).contacts().findAsync(5))
-          : client(0).contacts().find(5);
+          ? await(defaultClient.contacts().findAsync(5))
+          : defaultClient.contacts().find(5);
       assertEquals(Json.parse("{\"id\":5}"), result);
     }
     server.verify(2, getRequestedFor(urlEqualTo("/contacts/5")));
@@ -798,8 +812,8 @@ class ContactsTest {
         .willReturn(aResponse().withStatus(200).withBody(body)));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).contacts().batchStatusAsync("b1"))
-          : client(0).contacts().batchStatus("b1");
+          ? await(defaultClient.contacts().batchStatusAsync("b1"))
+          : defaultClient.contacts().batchStatus("b1");
       assertEquals(Json.parse(body), result);
     }
     server.verify(2, getRequestedFor(urlEqualTo("/contacts/batch/b1")));
@@ -823,8 +837,8 @@ class ContactsTest {
         "unknown_key", TestSupport.map("nested", List.of(1, 2)));
     for (boolean async : new boolean[] {false, true}) {
       JsonNode result = async
-          ? await(client(0).contacts().createAsync(attrs))
-          : client(0).contacts().create(attrs);
+          ? await(defaultClient.contacts().createAsync(attrs))
+          : defaultClient.contacts().create(attrs);
       assertEquals(Json.parse("{\"id\":9}"), result);
     }
     assertEquals(originalCustom, custom);
