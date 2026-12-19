@@ -364,6 +364,206 @@ class ParityCheckerTest {
     assertTrue(missing.render().contains("stores"), missing.render());
   }
 
+  @Test
+  void helpersRemainAllowedInReverseInventory() throws Exception {
+    String gistClient =
+        "package com.getgist.api; public class GistClient {"
+            + " public static Builder builder() { return null; }"
+            + " public static final class Builder { public GistClient build() { return null; } }"
+            + " public String baseUrl() { return \"https://api.getgist.com\"; }"
+            + " public void close() {}"
+            + " public String toString() { return \"client\"; }"
+            + " public Contacts contacts() { return null; } }";
+    String contacts =
+        "package com.getgist.api; public class Contacts {"
+            + " public Object list() { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> listAsync() { return null; }"
+            + " public String toString() { return \"contacts\"; } }";
+    Path classes =
+        compileFixture(
+            tempDir.resolve("helpers"),
+            mapOf("GistClient", gistClient, "Contacts", contacts));
+    ParityChecker.DiscoveryResult result =
+        ParityChecker.discoverOperations(classes, Collections.singletonList("contacts.list"));
+    assertTrue(result.errors.isEmpty(), String.join("\n", result.errors));
+  }
+
+  @Test
+  void extraPublicOperationsFailReverseInventoryIncludingAsyncAndSync() throws Exception {
+    String gistClient =
+        "package com.getgist.api; public class GistClient {"
+            + " public Contacts contacts() { return null; } }";
+    String contactsWithExtras =
+        "package com.getgist.api; public class Contacts {"
+            + " public Object list() { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> listAsync() { return null; }"
+            + " public Object extra() { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> extraAsync() { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> backgroundAsync() { return null; } }";
+    Path classes =
+        compileFixture(
+            tempDir.resolve("extra-operations"),
+            mapOf("GistClient", gistClient, "Contacts", contactsWithExtras));
+    ParityChecker.DiscoveryResult result =
+        ParityChecker.discoverOperations(classes, Collections.singletonList("contacts.list"));
+    assertFalse(result.errors.isEmpty(), result.render());
+    String errors = result.render();
+    assertTrue(errors.contains("unexpected operation: contacts.extra"), errors);
+    assertTrue(errors.contains("unexpected operation: contacts.background"), errors);
+
+    String syncOnlyContacts =
+        "package com.getgist.api; public class Contacts {"
+            + " public Object list() { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> listAsync() { return null; }"
+            + " public Object onlySync() { return null; } }";
+    Path syncOnlyClasses =
+        compileFixture(
+            tempDir.resolve("extra-sync-operation"),
+            mapOf("GistClient", gistClient, "Contacts", syncOnlyContacts));
+    ParityChecker.DiscoveryResult syncOnly =
+        ParityChecker.discoverOperations(
+            syncOnlyClasses, Collections.singletonList("contacts.list"));
+    assertTrue(
+        syncOnly.render().contains("unexpected operation: contacts.only_sync"), syncOnly.render());
+  }
+
+  @Test
+  void extraResourceReaderFailsReverseInventoryEvenWithoutOperations() throws Exception {
+    String gistClient =
+        "package com.getgist.api; public class GistClient {"
+            + " public Contacts contacts() { return null; }"
+            + " public Extra extra() { return null; } }";
+    String contacts =
+        "package com.getgist.api; public class Contacts {"
+            + " public Object list() { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> listAsync() { return null; } }";
+    String extra = "package com.getgist.api; public final class Extra { }";
+    Path classes =
+        compileFixture(
+            tempDir.resolve("extra-reader"),
+            mapOf("GistClient", gistClient, "Contacts", contacts, "Extra", extra));
+    ParityChecker.DiscoveryResult result =
+        ParityChecker.discoverOperations(classes, Collections.singletonList("contacts.list"));
+    assertFalse(result.errors.isEmpty(), result.render());
+    assertTrue(result.render().contains("unexpected resource reader"), result.render());
+    assertTrue(result.render().contains("GistClient.extra()"), result.render());
+  }
+
+  @Test
+  void extraEcommerceReadersAndOperationsFailReverseInventory() throws Exception {
+    String gistClient =
+        "package com.getgist.api; public class GistClient {"
+            + " public Ecommerce ecommerce() { return null; } }";
+    String ecommerce =
+        "package com.getgist.api; public class Ecommerce {"
+            + " public EcommerceStores stores() { return null; }"
+            + " public EcommerceDiscounts discounts() { return null; }"
+            + " public String toString() { return \"ecommerce\"; } }";
+    String stores =
+        "package com.getgist.api; public class EcommerceStores {"
+            + " public Object list() { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> listAsync() { return null; }"
+            + " public Object refund() { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> refundAsync() { return null; } }";
+    String discounts =
+        "package com.getgist.api; public class EcommerceDiscounts {"
+            + " public Object list() { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> listAsync() { return null; } }";
+    Path classes =
+        compileFixture(
+            tempDir.resolve("extra-ecommerce"),
+            mapOf(
+                "GistClient", gistClient,
+                "Ecommerce", ecommerce,
+                "EcommerceStores", stores,
+                "EcommerceDiscounts", discounts));
+    ParityChecker.DiscoveryResult result =
+        ParityChecker.discoverOperations(
+            classes, Collections.singletonList("ecommerce.stores.list"));
+    assertFalse(result.errors.isEmpty(), result.render());
+    String errors = result.render();
+    assertTrue(errors.contains("unexpected resource reader"), errors);
+    assertTrue(errors.contains("Ecommerce.discounts()"), errors);
+    assertTrue(errors.contains("unexpected operation: ecommerce.discounts.list"), errors);
+    assertTrue(errors.contains("unexpected operation: ecommerce.stores.refund"), errors);
+  }
+
+  @Test
+  void multipleOperationsMappedToSameCanonicalTestFail() throws Exception {
+    ObjectNode manifest = loadManifestNode();
+    String sharedReference =
+        ((ArrayNode) ((ObjectNode) manifest.get("operation_tests")).get("contacts.list"))
+            .get(0).asText();
+    ((ObjectNode) manifest.get("operation_tests"))
+        .putArray("contacts.find")
+        .add(sharedReference);
+    Path manifestPath = tempDir.resolve("duplicate-operation-test-manifest.json");
+    Path executedPath = tempDir.resolve("duplicate-operation-test-executed.json");
+    writeJson(manifestPath, manifest);
+    writeJson(executedPath, validExecuted(manifest));
+
+    ParityChecker.Result result =
+        ParityChecker.check(
+            projectRoot(),
+            projectRoot().resolve("target").resolve("classes"),
+            manifestPath,
+            executedPath,
+            null);
+    assertFalse(result.ok, result.render());
+    String errors = result.render();
+    assertTrue(errors.contains("duplicate operation test mapping"), errors);
+    assertTrue(errors.contains("contacts.list"), errors);
+    assertTrue(errors.contains("contacts.find"), errors);
+  }
+
+  @Test
+  void duplicateJsonKeysFailInManifestAndExecutedReport() throws Exception {
+    ObjectNode manifest = loadManifestNode();
+    String duplicateKeyManifest =
+        "{\n"
+            + "  \"contract_sha256\": \"abc\",\n"
+            + "  \"contract_sha256\": \"def\",\n"
+            + "  \"operations\": [],\n"
+            + "  \"cases\": [],\n"
+            + "  \"operation_tests\": {}\n"
+            + "}\n";
+    Path manifestPath = tempDir.resolve("duplicate-key-manifest.json");
+    Files.write(manifestPath, duplicateKeyManifest.getBytes(StandardCharsets.UTF_8));
+    Path validExecutedPath = tempDir.resolve("duplicate-key-manifest-executed.json");
+    writeJson(validExecutedPath, validExecuted(manifest));
+    ParityChecker.Result manifestResult =
+        ParityChecker.check(
+            projectRoot(),
+            projectRoot().resolve("target").resolve("classes"),
+            manifestPath,
+            validExecutedPath,
+            null);
+    assertFalse(manifestResult.ok, manifestResult.render());
+    assertTrue(
+        manifestResult.render().contains("duplicate object key \"contract_sha256\""),
+        manifestResult.render());
+
+    String executedText = MAPPER.writeValueAsString(validExecuted(manifest));
+    String duplicateKeyExecuted =
+        executedText.replaceFirst(
+            "\"status\":\"SUCCESSFUL\"",
+            "\"status\":\"SUCCESSFUL\",\"status\":\"SUCCESSFUL\"");
+    assertTrue(duplicateKeyExecuted.length() > executedText.length());
+    Path executedPath = tempDir.resolve("duplicate-key-executed.json");
+    Files.write(executedPath, duplicateKeyExecuted.getBytes(StandardCharsets.UTF_8));
+    ParityChecker.Result executedResult =
+        ParityChecker.check(
+            projectRoot(),
+            projectRoot().resolve("target").resolve("classes"),
+            projectRoot().resolve("scripts").resolve("parity-manifest.json"),
+            executedPath,
+            null);
+    assertFalse(executedResult.ok, executedResult.render());
+    assertTrue(
+        executedResult.render().contains("duplicate object key \"status\""),
+        executedResult.render());
+  }
+
   private static void assertOperation(
       ParityChecker.DiscoveryResult discovery,
       String operation,

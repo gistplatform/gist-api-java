@@ -22,4 +22,26 @@ if [[ ! -f "$TEST_CLASSES/com/getgist/api/ParityChecker.class" || ! -d "$CLASSES
   exit 1
 fi
 
+EXECUTED="$ROOT/target/executed-cases.json"
+if [[ -f "$EXECUTED" ]]; then
+  STALE=""
+  while IFS= read -r newer; do
+    if [[ -n "$newer" ]]; then
+      STALE="${STALE}${newer}"$'\n'
+    fi
+  done < <(
+    cd "$ROOT"
+    find src scripts/parity-manifest.json -type f -newer "$EXECUTED" -print 2>/dev/null |
+      sort
+  )
+  if [[ -n "$STALE" ]]; then
+    {
+      echo "PARITY FAILED: executed test evidence target/executed-cases.json is older than source files:"
+      printf '%s' "$STALE" | sed 's/^/  - /'
+      echo "Rerun the full test suite (mvn verify) before scripts/parity."
+    } >&2
+    exit 1
+  fi
+fi
+
 exec "$JAVA_BIN" -cp "$CLASSES:$TEST_CLASSES" com.getgist.api.ParityChecker "$ROOT" "$@"

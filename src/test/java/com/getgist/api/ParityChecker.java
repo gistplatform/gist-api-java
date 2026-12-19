@@ -32,6 +32,13 @@ final class ParityChecker {
   static final int OPERATION_COUNT = 130;
   static final int CASE_COUNT = 442;
   private static final String GIST_CLIENT = "com/getgist/api/GistClient";
+  private static final String ECOMMERCE = "com/getgist/api/Ecommerce";
+  private static final String RESOURCE = "com/getgist/api/Resource";
+  private static final String SDK_PACKAGE = "com/getgist/api/";
+  private static final Set<String> OBJECT_HELPERS =
+      new HashSet<>(Arrays.asList("toString", "hashCode", "equals"));
+  private static final Set<String> CLIENT_HELPERS =
+      new HashSet<>(Arrays.asList("builder", "baseUrl", "close", "toString", "hashCode", "equals"));
   private static final String COMPLETABLE_FUTURE =
       "Ljava/util/concurrent/CompletableFuture;";
   private static final Pattern CASE_ID = Pattern.compile("^(?:CORE|RES)-\\d{3}$");
@@ -243,7 +250,291 @@ final class ParityChecker {
         result.errors.add("operation " + operation + ": " + e.getMessage());
       }
     }
+    try {
+      validateReverseInventory(classesDir, operations, cache, result.errors);
+    } catch (ParityException e) {
+      result.errors.add("reverse inventory: " + e.getMessage());
+    }
     return result;
+  }
+
+  private static void validateReverseInventory(
+      Path classesDir,
+      List<String> operations,
+      Map<String, ClassInfo> cache,
+      List<String> errors) {
+    Set<String> expectedOperations = new LinkedHashSet<>(operations);
+    Map<String, Set<String>> expectedReaders = new LinkedHashMap<>();
+    for (String operation : operations) {
+      if (!OPERATION.matcher(operation).matches()) {
+        continue;
+      }
+      String[] parts = operation.split("\\.");
+      if ("client".equals(parts[0])) {
+        continue;
+      }
+      if ("ecommerce".equals(parts[0])) {
+        if (parts.length != 3) {
+          continue;
+        }
+        addExpectedReader(expectedReaders, GIST_CLIENT, camel(parts[0]));
+        addExpectedReader(expectedReaders, ECOMMERCE, camel(parts[1]));
+      } else if (parts.length == 2) {
+        addExpectedReader(expectedReaders, GIST_CLIENT, camel(parts[0]));
+      }
+    }
+    Set<String> namespaceTrail = new LinkedHashSet<>();
+    reverseNamespace(
+        classesDir,
+        GIST_CLIENT,
+        "",
+        true,
+        expectedOperations,
+        expectedReaders,
+        namespaceTrail,
+        cache,
+        errors);
+  }
+
+  private static void addExpectedReader(
+      Map<String, Set<String>> expectedReaders, String ownerInternal, String methodName) {
+    expectedReaders
+        .computeIfAbsent(ownerInternal, ignored -> new LinkedHashSet<>())
+        .add(methodName);
+  }
+
+  private static void reverseNamespace(
+      Path classesDir,
+      String ownerInternal,
+      String prefix,
+      boolean root,
+      Set<String> expectedOperations,
+      Map<String, Set<String>> expectedReaders,
+      Set<String> namespaceTrail,
+      Map<String, ClassInfo> cache,
+      List<String> errors) {
+    ClassInfo owner = loadClass(classesDir, ownerInternal, cache);
+    if (owner == null) {
+      return;
+    }
+    Map<String, Set<String>> operationMethods = new LinkedHashMap<>();
+    for (MethodInfo method : publicMethodsInHierarchy(classesDir, ownerInternal, cache)) {
+      Set<String> helpers = root ? CLIENT_HELPERS : OBJECT_HELPERS;
+      if (helpers.contains(method.name)) {
+        continue;
+      }
+      String targetInternal = null;
+      if (!Modifier.isStatic(method.access) && parameterTypes(method.descriptor).isEmpty()) {
+        targetInternal = readerTargetInternal(classesDir, method.descriptor, cache);
+      }
+      if (targetInternal != null) {
+        String ownerDotted = dotted(ownerInternal);
+        Set<String> expectedForOwner =
+            expectedReaders.getOrDefault(ownerInternal, Collections.emptySet());
+        if (!expectedForOwner.contains(method.name)) {
+          errors.add(
+              "unexpected resource reader: " + ownerDotted + "." + method.name + "() -> "
+                  + dotted(targetInternal));
+        }
+        String nextPrefix =
+            prefix.isEmpty()
+                ? camelToSnake(method.name)
+                : prefix + "." + camelToSnake(method.name);
+        if (!isResourceSubclass(classesDir, targetInternal, cache)
+            && isNamespace(classesDir, targetInternal, cache)) {
+          if (!namespaceTrail.add(targetInternal)) {
+            errors.add(
+                "unexpected resource reader cycle: " + ownerDotted + "." + method.name
+                    + "() -> " + dotted(targetInternal));
+          } else {
+            reverseNamespace(
+                classesDir,
+                targetInternal,
+                nextPrefix,
+                false,
+                expectedOperations,
+                expectedReaders,
+                namespaceTrail,
+                cache,
+                errors);
+            namespaceTrail.remove(targetInternal);
+          }
+        } else {
+          reverseResource(classesDir, targetInternal, nextPrefix, expectedOperations, cache, errors);
+        }
+      } else if (root) {
+        String base = stripAsync(method.name);
+        operationMethods
+            .computeIfAbsent(base, ignored -> new LinkedHashSet<>())
+            .add(method.name);
+      } else {
+        errors.add(
+            "unexpected public method on namespace " + dotted(ownerInternal) + ": " + method.name);
+      }
+    }
+    if (root) {
+      for (Map.Entry<String, Set<String>> entry : operationMethods.entrySet()) {
+        String operation = "client." + camelToSnake(entry.getKey());
+        if (!expectedOperations.contains(operation)) {
+          errors.add(
+              "unexpected operation: " + operation + " (public methods: "
+                  + String.join(", ", entry.getValue()) + ")");
+        }
+      }
+    }
+  }
+
+  private static void reverseResource(
+      Path classesDir,
+      String resourceInternal,
+      String prefix,
+      Set<String> expectedOperations,
+      Map<String, ClassInfo> cache,
+      List<String> errors) {
+    if (loadClass(classesDir, resourceInternal, cache) == null) {
+      return;
+    }
+    Map<String, Set<String>> operationMethods = new LinkedHashMap<>();
+    for (MethodInfo method : publicMethodsInHierarchy(classesDir, resourceInternal, cache)) {
+      if (OBJECT_HELPERS.contains(method.name)) {
+        continue;
+      }
+      String base = stripAsync(method.name);
+      operationMethods
+          .computeIfAbsent(base, ignored -> new LinkedHashSet<>())
+          .add(method.name);
+    }
+    for (Map.Entry<String, Set<String>> entry : operationMethods.entrySet()) {
+      String operation = prefix + "." + camelToSnake(entry.getKey());
+      if (!expectedOperations.contains(operation)) {
+        errors.add(
+            "unexpected operation: " + operation + " (public methods: "
+                + String.join(", ", entry.getValue()) + ")");
+      }
+    }
+  }
+
+  private static List<MethodInfo> publicMethodsInHierarchy(
+      Path classesDir, String internalName, Map<String, ClassInfo> cache) {
+    List<MethodInfo> methods = new ArrayList<>();
+    Set<String> seen = new HashSet<>();
+    String current = internalName;
+    while (current != null && seen.add(current)) {
+      ClassInfo info = loadClass(classesDir, current, cache);
+      if (info == null) {
+        break;
+      }
+      for (MethodInfo method : info.methods) {
+        if (!Modifier.isPublic(method.access)) {
+          continue;
+        }
+        if ((method.access & (0x1000 | 0x0040)) != 0) {
+          continue;
+        }
+        if (method.name.startsWith("<")) {
+          continue;
+        }
+        methods.add(method);
+      }
+      current = info.superName;
+    }
+    return methods;
+  }
+
+  private static String readerTargetInternal(
+      Path classesDir, String descriptor, Map<String, ClassInfo> cache) {
+    if (!parameterTypes(descriptor).isEmpty()) {
+      return null;
+    }
+    String target = internalReturnType(descriptor);
+    if (target == null || !target.startsWith(SDK_PACKAGE)) {
+      return null;
+    }
+    if (loadClass(classesDir, target, cache) == null) {
+      return null;
+    }
+    return target;
+  }
+
+  private static String internalReturnType(String descriptor) {
+    String returned = returnType(descriptor);
+    if (!returned.startsWith("L") || !returned.endsWith(";")) {
+      return null;
+    }
+    return returned.substring(1, returned.length() - 1);
+  }
+
+  private static boolean isResourceSubclass(
+      Path classesDir, String internalName, Map<String, ClassInfo> cache) {
+    Set<String> seen = new HashSet<>();
+    String current = internalName;
+    while (current != null && seen.add(current)) {
+      if (RESOURCE.equals(current)) {
+        return true;
+      }
+      ClassInfo info = loadClass(classesDir, current, cache);
+      if (info == null) {
+        return false;
+      }
+      current = info.superName;
+    }
+    return false;
+  }
+
+  private static boolean isNamespace(
+      Path classesDir, String internalName, Map<String, ClassInfo> cache) {
+    if (isResourceSubclass(classesDir, internalName, cache)) {
+      return false;
+    }
+    ClassInfo info = loadClass(classesDir, internalName, cache);
+    if (info == null) {
+      return false;
+    }
+    for (MethodInfo method : info.methods) {
+      if (!Modifier.isPublic(method.access) || Modifier.isStatic(method.access)) {
+        continue;
+      }
+      if ((method.access & (0x1000 | 0x0040)) != 0 || method.name.startsWith("<")) {
+        continue;
+      }
+      if (!parameterTypes(method.descriptor).isEmpty()) {
+        continue;
+      }
+      String target = internalReturnType(method.descriptor);
+      if (target == null || target.equals(internalName)) {
+        continue;
+      }
+      if (!target.startsWith(SDK_PACKAGE)) {
+        continue;
+      }
+      if (loadClass(classesDir, target, cache) != null) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private static String stripAsync(String methodName) {
+    if (methodName.endsWith("Async") && methodName.length() > "Async".length()) {
+      return methodName.substring(0, methodName.length() - "Async".length());
+    }
+    return methodName;
+  }
+
+  static String camelToSnake(String camel) {
+    StringBuilder builder = new StringBuilder();
+    for (int i = 0; i < camel.length(); i++) {
+      char c = camel.charAt(i);
+      if (Character.isUpperCase(c)) {
+        if (builder.length() > 0) {
+          builder.append('_');
+        }
+        builder.append(Character.toLowerCase(c));
+      } else {
+        builder.append(c);
+      }
+    }
+    return builder.toString();
   }
 
   private static OperationInfo inspectOperation(
@@ -468,6 +759,7 @@ final class ParityChecker {
     }
 
     Set<String> manifestOperations = new LinkedHashSet<>(manifest.operations);
+    Map<String, String> canonicalTestOwners = new LinkedHashMap<>();
     for (String mappedOperation : manifest.operationTests.keySet()) {
       if (!manifestOperations.contains(mappedOperation)) {
         errors.add(
@@ -502,6 +794,18 @@ final class ParityChecker {
           continue;
         }
         TestRecord record = matches.get(0);
+        String existingOwner = canonicalTestOwners.get(record.id);
+        if (existingOwner != null && !existingOwner.equals(operation)) {
+          errors.add(
+              "duplicate operation test mapping: " + existingOwner + " and " + operation
+                  + " both map to canonical test " + record.display());
+        } else if (existingOwner != null) {
+          errors.add(
+              "duplicate operation test mapping: " + operation + " maps canonical test "
+                  + record.display() + " more than once");
+        } else {
+          canonicalTestOwners.put(record.id, operation);
+        }
         if (!"SUCCESSFUL".equals(record.status)) {
           errors.add(
               "untested operation mapping: " + operation + " -> " + reference
@@ -798,12 +1102,60 @@ final class ParityChecker {
           operationTests.put(operation, references);
         }
       }
+      rejectDuplicateOperationTests(operationTests);
       Manifest manifest = new Manifest();
       manifest.contractSha256 = (String) hash;
       manifest.operations = operations;
       manifest.cases = cases;
       manifest.operationTests = operationTests;
       return manifest;
+    }
+
+    private static void rejectDuplicateOperationTests(
+        Map<String, List<String>> operationTests) {
+      Map<String, String> owners = new LinkedHashMap<>();
+      for (Map.Entry<String, List<String>> entry : operationTests.entrySet()) {
+        String operation = entry.getKey();
+        for (String reference : entry.getValue()) {
+          String canonical = canonicalTest(reference);
+          String existing = owners.get(canonical);
+          if (existing != null && !existing.equals(operation)) {
+            throw new ParityException(
+                "invalid manifest: duplicate operation test mapping: " + existing + " and "
+                    + operation + " both map to canonical test " + canonical);
+          }
+          if (existing != null) {
+            throw new ParityException(
+                "invalid manifest: duplicate operation test mapping: " + operation
+                    + " maps canonical test " + canonical + " more than once");
+          }
+          owners.put(canonical, operation);
+        }
+      }
+    }
+
+    private static String canonicalTest(String reference) {
+      String trimmed = reference.trim();
+      if (trimmed.startsWith("[")) {
+        return trimmed;
+      }
+      int separator = trimmed.indexOf("::");
+      int skip = 2;
+      if (separator < 0) {
+        separator = trimmed.indexOf('#');
+        skip = 1;
+      }
+      if (separator <= 0 || separator >= trimmed.length() - skip) {
+        return trimmed;
+      }
+      String classPart = trimmed.substring(0, separator).trim();
+      String methodPart = trimmed.substring(separator + skip).trim();
+      if (methodPart.endsWith("()")) {
+        methodPart = methodPart.substring(0, methodPart.length() - 2);
+      }
+      int lastDot = classPart.lastIndexOf('.');
+      String simpleClass = lastDot >= 0 ? classPart.substring(lastDot + 1) : classPart;
+      return simpleClass + "::" + methodPart;
     }
 
     private static List<String> parseStringList(Object value, String label) {
@@ -1096,10 +1448,12 @@ final class ParityChecker {
 
   static final class ClassInfo {
     final String internalName;
+    final String superName;
     final List<MethodInfo> methods;
 
-    ClassInfo(String internalName, List<MethodInfo> methods) {
+    ClassInfo(String internalName, String superName, List<MethodInfo> methods) {
       this.internalName = internalName;
+      this.superName = superName;
       this.methods = methods;
     }
 
@@ -1182,7 +1536,7 @@ final class ParityChecker {
         }
         skipFully(in, 2);
         int thisClass = in.readUnsignedShort();
-        skipFully(in, 2);
+        int superClass = in.readUnsignedShort();
         if (thisClass <= 0 || thisClass >= constantPoolCount
             || classNameIndexes[thisClass] <= 0
             || classNameIndexes[thisClass] >= constantPoolCount
@@ -1190,6 +1544,16 @@ final class ParityChecker {
           throw new ParityException("invalid this_class constant pool entry");
         }
         String internalName = utf8[classNameIndexes[thisClass]];
+        String superName = null;
+        if (superClass > 0) {
+          if (superClass >= constantPoolCount
+              || classNameIndexes[superClass] <= 0
+              || classNameIndexes[superClass] >= constantPoolCount
+              || utf8[classNameIndexes[superClass]] == null) {
+            throw new ParityException("invalid super_class constant pool entry");
+          }
+          superName = utf8[classNameIndexes[superClass]];
+        }
         int interfaceCount = in.readUnsignedShort();
         skipFully(in, 2L * interfaceCount);
         int fieldCount = in.readUnsignedShort();
@@ -1211,7 +1575,7 @@ final class ParityChecker {
           }
           methods.add(new MethodInfo(access, utf8[nameIndex], utf8[descriptorIndex]));
         }
-        return new ClassInfo(internalName, methods);
+        return new ClassInfo(internalName, superName, methods);
       } catch (EOFException e) {
         throw new ParityException("truncated class file");
       }
@@ -1315,7 +1679,11 @@ final class ParityChecker {
         }
         position++;
         skipWhitespace();
-        object.put(key, parseValue());
+        Object value = parseValue();
+        if (object.containsKey(key)) {
+          throw error("duplicate object key \"" + key + "\"");
+        }
+        object.put(key, value);
         skipWhitespace();
         if (position >= text.length()) {
           throw error("unterminated object");
