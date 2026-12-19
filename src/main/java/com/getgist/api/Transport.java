@@ -37,6 +37,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.DoubleSupplier;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.InflaterInputStream;
@@ -50,6 +51,7 @@ import org.apache.hc.client5.http.async.methods.SimpleResponseConsumer;
 import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.impl.async.CloseableHttpAsyncClient;
+import org.apache.hc.client5.http.impl.async.HttpAsyncClientBuilder;
 import org.apache.hc.client5.http.impl.async.HttpAsyncClients;
 import org.apache.hc.client5.http.impl.nio.DefaultAsyncClientConnectionOperator;
 import org.apache.hc.client5.http.impl.nio.PoolingAsyncClientConnectionManager;
@@ -98,7 +100,15 @@ final class Transport implements AutoCloseable {
     final DoubleSupplier jitter;
     final Pause pause;
 
+    final Consumer<HttpAsyncClientBuilder> configureClient;
+
     Hooks(Clock clock, DoubleSupplier jitter, Pause pause) {
+      this(clock, jitter, pause, builder -> {});
+    }
+
+    Hooks(Clock clock, DoubleSupplier jitter, Pause pause,
+        Consumer<HttpAsyncClientBuilder> configureClient) {
+      this.configureClient = configureClient;
       if (clock == null) {
         throw new IllegalArgumentException("clock is required");
       }
@@ -350,7 +360,7 @@ final class Transport implements AutoCloseable {
         .setSelectInterval(TimeValue.ofMilliseconds(10))
         .setIoThreadCount(1)
         .build();
-    CloseableHttpAsyncClient built = HttpAsyncClients.custom()
+    HttpAsyncClientBuilder builder = HttpAsyncClients.custom()
         .setVersionPolicy(HttpVersionPolicy.FORCE_HTTP_1)
         .setConnectionManager(connectionManager)
         .setIOReactorConfig(ioConfig)
@@ -360,9 +370,9 @@ final class Transport implements AutoCloseable {
         .disableCookieManagement()
         .disableConnectionState()
         .disableAuthCaching()
-        .setDefaultRequestConfig(requestConfig)
-        .build();
-    return built;
+        .setDefaultRequestConfig(requestConfig);
+    hooks.configureClient.accept(builder);
+    return builder.build();
   }
 
   private void startAttempt(

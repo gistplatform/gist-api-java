@@ -13,16 +13,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
-import java.net.ServerSocket;
+import java.net.NoRouteToHostException;
+import java.time.Clock;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicInteger;
+import javax.net.ssl.SSLException;
+import org.apache.hc.client5.http.ConnectTimeoutException;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -154,83 +156,47 @@ class CoreTransportContractTest {
     }
   }
 
-  private void assertPostRetriesPreConnectFailureThenSucceeds(boolean async) throws Exception {
-    int port;
-    try (ServerSocket probe = new ServerSocket(0, 1)) {
-      port = probe.getLocalPort();
-    }
-    TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
-    pause.inline = false;
-    ClientConfig config = TestSupport.config(
-        "tok", "http://127.0.0.1:" + port, Duration.ofSeconds(1), Duration.ofSeconds(1), 1);
-    AtomicReference<Throwable> syncFailure = new AtomicReference<>();
-    Thread syncThread = null;
-    JsonNode asyncResult = null;
-    Throwable asyncFailure = null;
-    try (Transport transport = TestSupport.transport(config, pause)) {
-      CompletableFuture<JsonNode> pending = null;
-      if (!async) {
-        syncThread = new Thread(() -> {
-          try {
-            transport.request(Request.post("/contacts", TestSupport.map("email", "a@example.com")).build());
-          } catch (Throwable thrown) {
-            syncFailure.set(thrown);
+  private static Transport.Hooks failBeforeConnect(
+      TestSupport.RecordingPause pause, AtomicInteger attempts, int failures, Exception cause) {
+    return new Transport.Hooks(Clock.systemUTC(), () -> 0, pause, builder ->
+        builder.addExecInterceptorFirst("fail-before-connect", (request, entity, scope, chain, callback) -> {
+          if (attempts.incrementAndGet() <= failures) {
+            callback.failed(cause);
+          } else {
+            chain.proceed(request, entity, scope, callback);
           }
-        });
-        syncThread.start();
-      } else {
-        pending = transport.requestAsync(
-            Request.post("/contacts", TestSupport.map("email", "a@example.com")).build());
-      }
-      assertTrue(pause.awaitScheduled(3, TimeUnit.SECONDS));
+        }));
+  }
+
+  private void assertPostRetriesPreConnectFailureThenSucceeds(Exception cause) throws Exception {
+    for (boolean async : new boolean[] {false, true}) {
+      TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+      AtomicInteger attempts = new AtomicInteger();
       try (ScriptedHttpFixture fixture = new ScriptedHttpFixture(
-          port, ScriptedHttpFixture.respond(200, "{\"ok\":true}"))) {
-        pause.runQueued();
-        if (async) {
-          try {
-            asyncResult = pending.get(5, TimeUnit.SECONDS);
-          } catch (ExecutionException e) {
-            asyncFailure = e.getCause();
-          }
-        } else {
-          syncThread.join(5000);
-          assertFalse(syncThread.isAlive());
-        }
-        assertEquals(1, fixture.connectionCount());
+               ScriptedHttpFixture.respond(200, "{\"ok\":true}"));
+           Transport transport = new Transport(TestSupport.config(fixture.baseUrl(), 1),
+               failBeforeConnect(pause, attempts, 1, cause))) {
+        JsonNode result = call(transport, Request.post("/contacts", Map.of()).build(), async);
+        assertTrue(result.get("ok").asBoolean());
+        assertEquals(2, attempts.get());
+        assertEquals(List.of(Duration.ofMillis(500)), pause.delays);
         assertEquals(1, fixture.requests().size());
         assertTrue(fixture.requests().get(0).startsWith("POST /contacts "));
-        assertTrue(fixture.requests().get(0).endsWith("{\"email\":\"a@example.com\"}"));
-      }
-      assertEquals(1, pause.delays.size());
-      assertTrue(pause.delays.get(0).compareTo(Duration.ofMillis(500)) >= 0);
-      assertTrue(pause.delays.get(0).compareTo(Duration.ofMillis(625)) <= 0);
-    }
-    if (async) {
-      if (asyncFailure != null) {
-        throw new AssertionError("Unexpected async failure", asyncFailure);
-      }
-      assertTrue(asyncResult.get("ok").asBoolean());
-    } else {
-      if (syncFailure.get() != null) {
-        throw new AssertionError("Unexpected sync failure", syncFailure.get());
+        assertTrue(fixture.requests().get(0).endsWith("{}"));
       }
     }
   }
 
   @Test
   @Tag("CORE-117")
-  void postRetriesPreConnectFailureAndSucceeds() throws Exception {
-    for (boolean async : new boolean[] {false, true}) {
-      assertPostRetriesPreConnectFailureThenSucceeds(async);
-    }
+  void postRetriesConnectTimeoutAndSucceeds() throws Exception {
+    assertPostRetriesPreConnectFailureThenSucceeds(new ConnectTimeoutException("timed out"));
   }
 
   @Test
   @Tag("CORE-119")
   void postRetriesPreConnectHostFailureAndSucceeds() throws Exception {
-    for (boolean async : new boolean[] {false, true}) {
-      assertPostRetriesPreConnectFailureThenSucceeds(async);
-    }
+    assertPostRetriesPreConnectFailureThenSucceeds(new NoRouteToHostException("unreachable"));
   }
 
   @Test
@@ -342,11 +308,46 @@ class CoreTransportContractTest {
   @Test
   @Tag("CORE-130")
   void timeoutIsWrappedAsConnectionErrorWithCause() throws Exception {
-    assertRepeatedReadTimeoutRetries();
+    for (boolean async : new boolean[] {false, true}) {
+      TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+      AtomicInteger attempts = new AtomicInteger();
+      try (Transport transport = new Transport(TestSupport.config(server.baseUrl(), 2),
+          failBeforeConnect(pause, attempts, 3, new ConnectTimeoutException("timed out")))) {
+        Throwable failure = callFailure(transport, Request.get("/teams").build(), async);
+        assertInstanceOf(ConnectionError.class, failure);
+        assertTrue(hasCause(failure, ConnectTimeoutException.class));
+        assertEquals(3, attempts.get());
+        assertEquals(List.of(Duration.ofMillis(500), Duration.ofSeconds(1)), pause.delays);
+        assertEquals(0, server.getAllServeEvents().size());
+      }
+    }
   }
 
   @Test
   @Tag("CORE-125")
+  void getRetriesTlsFailureAfterConnection() throws Exception {
+    for (boolean async : new boolean[] {false, true}) {
+      TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+      AtomicInteger responses = new AtomicInteger();
+      Transport.Hooks hooks = new Transport.Hooks(Clock.systemUTC(), () -> 0, pause, builder ->
+          builder.addResponseInterceptorFirst((response, entity, context) -> {
+            if (responses.incrementAndGet() == 1) {
+              throw new SSLException("unexpected eof");
+            }
+          }));
+      ScriptedHttpFixture.Step ok = ScriptedHttpFixture.respond(200, "{\"teams\":[]}");
+      try (ScriptedHttpFixture fixture = new ScriptedHttpFixture(ok, ok);
+           Transport transport = new Transport(TestSupport.config(fixture.baseUrl(), 1), hooks)) {
+        JsonNode result = call(transport, Request.get("/teams").build(), async);
+        assertTrue(result.get("teams").isArray());
+        assertEquals(2, fixture.requests().size());
+        assertEquals(2, responses.get());
+        assertEquals(List.of(Duration.ofMillis(500)), pause.delays);
+      }
+    }
+  }
+
+  @Test
   void getRetriesPostConnectFailureAndSucceeds() throws Exception {
     for (boolean async : new boolean[] {false, true}) {
       TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
