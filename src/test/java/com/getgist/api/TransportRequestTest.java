@@ -357,4 +357,30 @@ class TransportRequestTest {
       assertNotNull(name);
     }
   }
+
+  @Test
+  void readTimeoutOnReusedConnectionDoesNotReplayPost() throws Exception {
+    for (boolean async : new boolean[] {false, true}) {
+      server.resetAll();
+      server.stubFor(get(urlEqualTo("/teams")).willReturn(aResponse().withBody("{}")));
+      server.stubFor(post(urlEqualTo("/contacts"))
+          .willReturn(aResponse().withFixedDelay(1500).withBody("{}")));
+      TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+      ClientConfig config = TestSupport.config(
+          "t", server.baseUrl(), Duration.ofSeconds(2), Duration.ofMillis(500), 2);
+      try (Transport transport = TestSupport.transport(config, pause)) {
+        transport.request(Request.get("/teams").build());
+        Request write = Request.post("/contacts", TestSupport.map("name", "Ada")).build();
+        if (async) {
+          ExecutionException error = assertThrows(ExecutionException.class,
+              () -> transport.requestAsync(write).get(5, TimeUnit.SECONDS));
+          assertInstanceOf(ConnectionError.class, error.getCause());
+        } else {
+          assertThrows(ConnectionError.class, () -> transport.request(write));
+        }
+        server.verify(1, postRequestedFor(urlEqualTo("/contacts")));
+        assertTrue(pause.delays.isEmpty());
+      }
+    }
+  }
 }

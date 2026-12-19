@@ -255,6 +255,34 @@ class TransportSocketExtraTest {
   }
 
   @Test
+  void tlsConnectionRefusedStillRetriesPreConnectFailuresOnPost() throws Exception {
+    int closedPort;
+    try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+      closedPort = socket.getLocalPort();
+    }
+    String baseUrl = "https://127.0.0.1:" + closedPort;
+
+    for (boolean async : new boolean[] {false, true}) {
+      TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+      ClientConfig config = TestSupport.config(
+          "t", baseUrl, Duration.ofSeconds(1), Duration.ofSeconds(1), 2);
+      try (Transport transport = transport(config, pause)) {
+        Throwable thrown = awaitFailure(
+            transport,
+            Request.post("/contacts", TestSupport.map("email", "a@example.com")).build(),
+            async);
+        assertInstanceOf(ConnectionError.class, thrown);
+        assertTrue(
+            hasCause(thrown, ConnectException.class),
+            "Expected ConnectException cause, got " + thrown.getCause());
+        assertEquals(2, pause.delays.size());
+        assertEquals(Duration.ofMillis(500), pause.delays.get(0));
+        assertEquals(Duration.ofMillis(1000), pause.delays.get(1));
+      }
+    }
+  }
+
+  @Test
   void connectionRefusedRetriesPreConnectFailuresOnPost() throws Exception {
     int closedPort;
     try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {

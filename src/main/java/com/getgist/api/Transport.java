@@ -6,7 +6,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.ConnectException;
 import java.net.NoRouteToHostException;
-import java.net.SocketAddress;
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.UnknownHostException;
@@ -42,37 +42,47 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.InflaterInputStream;
 import javax.net.ssl.SSLHandshakeException;
 import org.apache.hc.client5.http.ConnectTimeoutException;
+import org.apache.hc.client5.http.DnsResolver;
 import org.apache.hc.client5.http.HttpHostConnectException;
+import org.apache.hc.client5.http.SchemePortResolver;
 import org.apache.hc.client5.http.async.methods.SimpleHttpResponse;
 import org.apache.hc.client5.http.async.methods.SimpleResponseConsumer;
 import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.impl.async.CloseableHttpAsyncClient;
 import org.apache.hc.client5.http.impl.async.HttpAsyncClients;
+import org.apache.hc.client5.http.impl.nio.DefaultAsyncClientConnectionOperator;
 import org.apache.hc.client5.http.impl.nio.PoolingAsyncClientConnectionManager;
 import org.apache.hc.client5.http.impl.nio.PoolingAsyncClientConnectionManagerBuilder;
+import org.apache.hc.client5.http.nio.AsyncClientConnectionOperator;
+import org.apache.hc.client5.http.protocol.HttpClientContext;
 import org.apache.hc.client5.http.ssl.DefaultClientTlsStrategy;
 import org.apache.hc.core5.concurrent.FutureCallback;
+import org.apache.hc.core5.http.ConnectionRequestTimeoutException;
 import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.HttpHost;
 import org.apache.hc.core5.http.Method;
+import org.apache.hc.core5.http.URIScheme;
+import org.apache.hc.core5.http.config.Lookup;
+import org.apache.hc.core5.http.config.RegistryBuilder;
 import org.apache.hc.core5.http.nio.AsyncEntityProducer;
 import org.apache.hc.core5.http.nio.AsyncRequestProducer;
 import org.apache.hc.core5.http.nio.entity.BasicAsyncEntityProducer;
 import org.apache.hc.core5.http.nio.ssl.TlsStrategy;
 import org.apache.hc.core5.http.nio.support.BasicRequestProducer;
 import org.apache.hc.core5.http.message.BasicHttpRequest;
+import org.apache.hc.core5.http.protocol.HttpContext;
 import org.apache.hc.core5.http2.HttpVersionPolicy;
 import org.apache.hc.core5.io.CloseMode;
-import org.apache.hc.core5.net.NamedEndpoint;
 import org.apache.hc.core5.reactor.IOReactorConfig;
-import org.apache.hc.core5.reactor.ssl.TransportSecurityLayer;
 import org.apache.hc.core5.util.TimeValue;
 import org.apache.hc.core5.util.Timeout;
 
 /** Shared synchronous and CompletableFuture HTTP transport for the Gist API SDK. */
 final class Transport implements AutoCloseable {
   private static final int MAX_CAUSE_DEPTH = 32;
+  private static final String ATTEMPT_STATE_ATTRIBUTE =
+      Transport.class.getName() + ".attempt-state";
   private static final AtomicInteger THREAD_IDS = new AtomicInteger();
 
   interface Pause {
@@ -325,9 +335,9 @@ final class Transport implements AutoCloseable {
     ConnectionConfig connectionConfig = ConnectionConfig.custom()
         .setConnectTimeout(Timeout.of(config.openTimeout()))
         .build();
-    TlsStrategy tlsStrategy = new TlsHandshakeStrategy(DefaultClientTlsStrategy.createDefault());
+    TlsStrategy tlsStrategy = DefaultClientTlsStrategy.createDefault();
     PoolingAsyncClientConnectionManager connectionManager =
-        PoolingAsyncClientConnectionManagerBuilder.create()
+        new PhaseTrackingConnectionManagerBuilder()
             .setTlsStrategy(tlsStrategy)
             .setDefaultConnectionConfig(connectionConfig)
             .setMaxConnTotal(100)
@@ -395,12 +405,17 @@ final class Transport implements AutoCloseable {
       return;
     }
 
+    AttemptState state =
+        new AttemptState(URIScheme.HTTPS.same(uri.getScheme()));
+    HttpClientContext context = HttpClientContext.create();
+    context.setAttribute(ATTEMPT_STATE_ATTRIBUTE, state);
+
     Future<SimpleHttpResponse> apacheFuture;
     try {
       apacheFuture = httpClient.execute(
           producer,
           SimpleResponseConsumer.create(),
-          org.apache.hc.client5.http.protocol.HttpClientContext.create(),
+          context,
           new FutureCallback<SimpleHttpResponse>() {
             @Override
             public void completed(SimpleHttpResponse response) {
@@ -408,7 +423,7 @@ final class Transport implements AutoCloseable {
               if (result.isCancelled()) {
                 return;
               }
-              handleResponse(response, request, attemptIndex, result);
+              handleResponse(response, request, attemptIndex, result, state);
             }
 
             @Override
@@ -417,7 +432,7 @@ final class Transport implements AutoCloseable {
               if (result.isCancelled()) {
                 return;
               }
-              handleFailure(ex, request, attemptIndex, result);
+              handleFailure(ex, request, attemptIndex, result, state);
             }
 
             @Override
@@ -434,7 +449,7 @@ final class Transport implements AutoCloseable {
       if (result.isCancelled()) {
         return;
       }
-      handleFailure(e, request, attemptIndex, result);
+      handleFailure(e, request, attemptIndex, result, state);
       return;
     }
     handle.attach(apacheFuture);
@@ -447,14 +462,15 @@ final class Transport implements AutoCloseable {
       SimpleHttpResponse response,
       Request request,
       int attemptIndex,
-      OperationFuture<JsonNode> result) {
+      OperationFuture<JsonNode> result,
+      AttemptState state) {
     int status = response.getCode();
     Map<String, List<String>> headers = responseHeaders(response);
     byte[] rawBytes;
     try {
       rawBytes = decodeBody(response.getBodyBytes(), contentEncoding(response));
     } catch (IOException e) {
-      handleFailure(e, request, attemptIndex, result);
+      handleFailure(e, request, attemptIndex, result, state);
       return;
     }
     String bodyText = TextScrubber.decodeUtf8(rawBytes);
@@ -509,9 +525,13 @@ final class Transport implements AutoCloseable {
       Exception exception,
       Request request,
       int attemptIndex,
-      OperationFuture<JsonNode> result) {
+      OperationFuture<JsonNode> result,
+      AttemptState state) {
     Throwable cause = unwrap(exception);
-    FailurePhase phase = classifyFailure(cause);
+    FailurePhase phase = classifyFailure(cause, state);
+    if (phase == FailurePhase.TLS_CONNECT) {
+      cause = wrapTlsHandshakeCause(cause);
+    }
     ConnectionError error = new ConnectionError(cause);
     if (shouldRetry(request, error, phase, attemptIndex)) {
       scheduleRetry(request, attemptIndex, retryDelay(error, attemptIndex), result);
@@ -734,25 +754,49 @@ final class Transport implements AutoCloseable {
     return current;
   }
 
-  private static FailurePhase classifyFailure(Throwable cause) {
-    if (hasCause(cause, SSLHandshakeException.class)) {
-      return FailurePhase.TLS_CONNECT;
+  private static FailurePhase classifyFailure(Throwable cause, AttemptState state) {
+    ConnectionPhase phase = state == null ? ConnectionPhase.UNKNOWN : state.phase();
+    boolean tlsRequired = state != null && state.tlsRequired();
+    switch (phase) {
+      case TLS_HANDSHAKING:
+        return FailurePhase.TLS_CONNECT;
+      case SOCKET_CONNECTED:
+        return tlsRequired ? FailurePhase.TLS_CONNECT : FailurePhase.POST_CONNECT;
+      case CONNECTING:
+        if (isPreConnectFailure(cause) || hasCause(cause, SocketTimeoutException.class)) {
+          return FailurePhase.PRE_CONNECT;
+        }
+        return tlsRequired ? FailurePhase.TLS_CONNECT : FailurePhase.PRE_CONNECT;
+      case CONNECTED:
+        return FailurePhase.POST_CONNECT;
+      case UNKNOWN:
+      default:
+        // Pooled requests skip the connect hooks. A generic socket timeout here can be a read.
+        return isPreConnectFailure(cause)
+            ? FailurePhase.PRE_CONNECT
+            : FailurePhase.POST_CONNECT;
     }
-    if (hasCause(cause, ConnectTimeoutException.class)) {
-      return FailurePhase.PRE_CONNECT;
-    }
-    if (hasCause(cause, HttpHostConnectException.class)) {
-      return FailurePhase.PRE_CONNECT;
-    }
-    if (hasCause(cause, ConnectException.class)) {
-      return FailurePhase.PRE_CONNECT;
-    }
-    if (hasCause(cause, UnknownHostException.class)
+  }
+
+  private static boolean isPreConnectFailure(Throwable cause) {
+    return hasCause(cause, ConnectTimeoutException.class)
+        || hasCause(cause, HttpHostConnectException.class)
+        || hasCause(cause, ConnectException.class)
+        || hasCause(cause, ConnectionRequestTimeoutException.class)
+        || hasCause(cause, UnknownHostException.class)
         || hasCause(cause, UnresolvedAddressException.class)
-        || hasCause(cause, NoRouteToHostException.class)) {
-      return FailurePhase.PRE_CONNECT;
+        || hasCause(cause, NoRouteToHostException.class);
+  }
+
+  private static Throwable wrapTlsHandshakeCause(Throwable cause) {
+    if (hasCause(cause, SSLHandshakeException.class)) {
+      return cause;
     }
-    return FailurePhase.POST_CONNECT;
+    String message = cause.getMessage();
+    SSLHandshakeException wrapped = new SSLHandshakeException(
+        message == null ? cause.getClass().getSimpleName() : message);
+    wrapped.initCause(cause);
+    return wrapped;
   }
 
   private static boolean hasCause(Throwable throwable, Class<?> type) {
@@ -796,6 +840,126 @@ final class Transport implements AutoCloseable {
     PRE_CONNECT,
     TLS_CONNECT,
     POST_CONNECT
+  }
+
+  private enum ConnectionPhase {
+    UNKNOWN,
+    CONNECTING,
+    SOCKET_CONNECTED,
+    TLS_HANDSHAKING,
+    CONNECTED
+  }
+
+  private static final class AttemptState {
+    private final boolean tlsRequired;
+    private final AtomicReference<ConnectionPhase> phase =
+        new AtomicReference<>(ConnectionPhase.UNKNOWN);
+
+    AttemptState(boolean tlsRequired) {
+      this.tlsRequired = tlsRequired;
+    }
+
+    boolean tlsRequired() {
+      return tlsRequired;
+    }
+
+    ConnectionPhase phase() {
+      return phase.get();
+    }
+
+    void socketConnectStarted() {
+      phase.set(ConnectionPhase.CONNECTING);
+    }
+
+    void socketConnected() {
+      phase.set(tlsRequired ? ConnectionPhase.SOCKET_CONNECTED : ConnectionPhase.CONNECTED);
+    }
+
+    void tlsHandshakeStarted() {
+      phase.set(ConnectionPhase.TLS_HANDSHAKING);
+    }
+
+    void connectionEstablished() {
+      phase.set(ConnectionPhase.CONNECTED);
+    }
+  }
+
+  private static final class PhaseTrackingConnectionManagerBuilder
+      extends PoolingAsyncClientConnectionManagerBuilder {
+    @Override
+    protected AsyncClientConnectionOperator createConnectionOperator(
+        TlsStrategy tlsStrategy,
+        SchemePortResolver schemePortResolver,
+        DnsResolver dnsResolver,
+        boolean happyEyeballsEnabled,
+        TimeValue connectionAttemptDelay) {
+      Lookup<TlsStrategy> tlsStrategies = RegistryBuilder.<TlsStrategy>create()
+          .register(URIScheme.HTTPS.getId(), tlsStrategy)
+          .build();
+      return new PhaseTrackingConnectionOperator(
+          tlsStrategies,
+          schemePortResolver,
+          dnsResolver,
+          happyEyeballsEnabled,
+          connectionAttemptDelay);
+    }
+  }
+
+  private static final class PhaseTrackingConnectionOperator
+      extends DefaultAsyncClientConnectionOperator {
+    PhaseTrackingConnectionOperator(
+        Lookup<TlsStrategy> tlsStrategies,
+        SchemePortResolver schemePortResolver,
+        DnsResolver dnsResolver,
+        boolean happyEyeballsEnabled,
+        TimeValue connectionAttemptDelay) {
+      super(
+          tlsStrategies,
+          schemePortResolver,
+          dnsResolver,
+          happyEyeballsEnabled,
+          connectionAttemptDelay);
+    }
+
+    private static AttemptState state(HttpContext context) {
+      if (context == null) {
+        return null;
+      }
+      Object value = context.getAttribute(ATTEMPT_STATE_ATTRIBUTE);
+      return value instanceof AttemptState ? (AttemptState) value : null;
+    }
+
+    @Override
+    protected void onBeforeSocketConnect(HttpContext context, HttpHost host) {
+      AttemptState state = state(context);
+      if (state != null) {
+        state.socketConnectStarted();
+      }
+    }
+
+    @Override
+    protected void onAfterSocketConnect(HttpContext context, HttpHost host) {
+      AttemptState state = state(context);
+      if (state != null) {
+        state.socketConnected();
+      }
+    }
+
+    @Override
+    protected void onBeforeTlsHandshake(HttpContext context, HttpHost host) {
+      AttemptState state = state(context);
+      if (state != null) {
+        state.tlsHandshakeStarted();
+      }
+    }
+
+    @Override
+    protected void onAfterTlsHandshake(HttpContext context, HttpHost host) {
+      AttemptState state = state(context);
+      if (state != null) {
+        state.connectionEstablished();
+      }
+    }
   }
 
   private static final class SchedulerPause implements Pause {
@@ -878,80 +1042,6 @@ final class Transport implements AutoCloseable {
       if (isCancelled() || isDone()) {
         handle.cancel();
       }
-    }
-  }
-
-  @SuppressWarnings("deprecation")
-  private static final class TlsHandshakeStrategy implements TlsStrategy {
-    private final TlsStrategy delegate;
-
-    TlsHandshakeStrategy(TlsStrategy delegate) {
-      this.delegate = delegate;
-    }
-
-    @Override
-    public boolean upgrade(
-        TransportSecurityLayer tlsSession,
-        HttpHost host,
-        SocketAddress localAddress,
-        SocketAddress remoteAddress,
-        Object attachment,
-        Timeout handshakeTimeout) {
-      return delegate.upgrade(
-          tlsSession, host, localAddress, remoteAddress, attachment, handshakeTimeout);
-    }
-
-    @Override
-    public void upgrade(
-        TransportSecurityLayer tlsSession,
-        NamedEndpoint endpoint,
-        Object attachment,
-        Timeout handshakeTimeout,
-        FutureCallback<TransportSecurityLayer> callback) {
-      try {
-        delegate.upgrade(
-            tlsSession,
-            endpoint,
-            attachment,
-            handshakeTimeout,
-            new FutureCallback<TransportSecurityLayer>() {
-              @Override
-              public void completed(TransportSecurityLayer result) {
-                if (callback != null) {
-                  callback.completed(result);
-                }
-              }
-
-              @Override
-              public void failed(Exception ex) {
-                if (callback != null) {
-                  callback.failed(classifyHandshake(ex));
-                }
-              }
-
-              @Override
-              public void cancelled() {
-                if (callback != null) {
-                  callback.cancelled();
-                }
-              }
-            });
-      } catch (RuntimeException e) {
-        if (callback != null) {
-          callback.failed(classifyHandshake(e));
-        }
-      }
-    }
-
-    private static Exception classifyHandshake(Exception ex) {
-      if (ex instanceof SSLHandshakeException) {
-        return ex;
-      }
-      String message = ex.getMessage();
-      SSLHandshakeException wrapped = new SSLHandshakeException(
-          message == null ? ex.getClass().getSimpleName() : message);
-      wrapped.initCause(ex);
-      return wrapped;
     }
   }
 }
