@@ -18,7 +18,11 @@ class SmokeRunnerScriptTest {
   @Test
   void smokeScriptPinsDependencyPluginAndBuildsRuntimeClasspathWithoutTestDependencies(
       @TempDir Path temp) throws Exception {
-    Path script = Paths.get("scripts/smoke").toAbsolutePath();
+    Path source = Paths.get("scripts/smoke").toAbsolutePath();
+    // Keep the fake Maven output away from the real runner's classpath file.
+    Path script = Files.createDirectories(temp.resolve("scripts")).resolve("smoke");
+    Files.copy(source, script, java.nio.file.StandardCopyOption.COPY_ATTRIBUTES);
+    Files.createDirectories(temp.resolve("target"));
     assertTrue(Files.isExecutable(script), "scripts/smoke must be executable");
 
     Path mvnLog = temp.resolve("mvn.log");
@@ -89,14 +93,8 @@ class SmokeRunnerScriptTest {
 
     List<String> javaCalls = Files.readAllLines(javaLog);
     assertEquals(1, javaCalls.size(), String.join("\n", javaCalls));
-    String javaCall = javaCalls.get(0);
-    assertTrue(javaCall.contains("-cp|"), javaCall);
-    assertTrue(javaCall.contains("target/test-classes"), javaCall);
-    assertTrue(javaCall.contains("target/classes"), javaCall);
-    assertTrue(javaCall.contains("/fake/runtime/jackson.jar"), javaCall);
-    assertTrue(javaCall.contains("/fake/runtime/httpclient5.jar"), javaCall);
-    assertTrue(javaCall.contains("com.getgist.api.SmokeRunner"), javaCall);
-    assertFalse(javaCall.toLowerCase().contains("wiremock"), javaCall);
-    assertFalse(javaCall.toLowerCase().contains("junit"), javaCall);
+    assertEquals("-cp|" + temp + "/target/test-classes:" + temp
+        + "/target/classes:/fake/runtime/jackson.jar:/fake/runtime/httpclient5.jar"
+        + "|com.getgist.api.SmokeRunner|", javaCalls.get(0));
   }
 }
