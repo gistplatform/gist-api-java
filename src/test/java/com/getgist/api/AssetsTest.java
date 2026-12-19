@@ -24,6 +24,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -381,6 +382,43 @@ class AssetsTest {
       }
     }
     server.verify(0, anyRequestedFor(anyUrl()));
+  }
+
+  @Test
+  void uploadMapsErrorsAndOnlyReplaysRateLimitedResponses() throws Exception {
+    Map<Integer, Class<? extends ApiError>> statuses = Map.of(
+        403, PermissionError.class, 413, ApiError.class, 422, UnprocessableEntityError.class,
+        429, RateLimitError.class, 502, ServerError.class);
+    for (int status : statuses.keySet()) {
+      for (boolean async : new boolean[] {false, true}) {
+        server.resetAll();
+        server.stubFor(post(urlEqualTo("/assets"))
+            .willReturn(aResponse().withStatus(status).withBody("{}")));
+        TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+        try (GistClient client = client(1, pause)) {
+          Throwable failure = async
+              ? asyncFailure(client.assets().uploadAsync(stream("abc")))
+              : assertThrows(ApiError.class, () -> client.assets().upload(stream("abc")));
+          assertEquals(statuses.get(status), failure.getClass());
+          assertEquals(status, ((ApiError) failure).getStatus());
+        }
+        server.verify(status == 429 ? 2 : 1, postRequestedFor(urlEqualTo("/assets")));
+        assertEquals(status == 429 ? 1 : 0, pause.delays.size());
+      }
+    }
+  }
+
+  @Test
+  void uploadReadFailureIsLocalInBothModes() throws Exception {
+    Path missing = Files.createTempDirectory("gist-upload").resolve("missing.png");
+    try (GistClient client = client()) {
+      assertThrows(java.io.UncheckedIOException.class, () -> client.assets().upload(missing));
+      assertInstanceOf(java.io.UncheckedIOException.class,
+          asyncFailure(client.assets().uploadAsync(missing)));
+      server.verify(0, anyRequestedFor(anyUrl()));
+    } finally {
+      Files.delete(missing.getParent());
+    }
   }
 
   @Test
