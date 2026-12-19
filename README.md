@@ -1,0 +1,824 @@
+# gist-api-java
+
+A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles and collections, news, file uploads and ecommerce.
+
+Resource methods return Jackson `JsonNode` values: the API's JSON with its outer wrapper removed where the resource method identifies one. List methods return a `Page` (see [Pagination](#pagination)). Every synchronous operation has a `CompletableFuture` counterpart with an `Async` suffix. Attributes and filters are passed as `Map<String, ?>` with literal API field names; caller input is never mutated.
+
+## Installation
+
+The coordinates for 1.0.0 are `com.getgist:gist-api:1.0.0` (package `com.getgist.api`). If this version is unavailable on Maven Central, build and install it from a checkout:
+
+```sh
+mvn clean install
+```
+
+After the local install, consumers can resolve `1.0.0` from the local Maven repository. Publication steps are in [RELEASING.md](RELEASING.md).
+
+Maven:
+
+```xml
+<dependency>
+  <groupId>com.getgist</groupId>
+  <artifactId>gist-api</artifactId>
+  <version>1.0.0</version>
+</dependency>
+```
+
+Gradle:
+
+```groovy
+implementation("com.getgist:gist-api:1.0.0")
+```
+
+Java 11 or later is required. The two direct runtime dependencies are Apache HttpClient 5 (`httpclient5`) and Jackson 2 Databind; Maven and Gradle resolve them transitively.
+
+## Quick start
+
+Use a test workspace. The quick start creates or updates a contact. Later examples show independent operations, including deletes. Replace the sample IDs with your own test records before running them.
+
+```java
+import com.fasterxml.jackson.databind.JsonNode;
+import com.getgist.api.GistClient;
+import java.util.Map;
+
+try (GistClient client = GistClient.builder()
+    .accessToken(System.getenv("GIST_API_KEY"))
+    .build()) {
+  JsonNode contact = client.contacts().create(Map.of(
+      "email", "ada@example.com",
+      "name", "Ada Lovelace"));
+  long id = contact.get("id").asLong();
+
+  for (JsonNode record : client.contacts().list(Map.of("per_page", 50))) {
+    System.out.println(record.path("email").asText());
+  }
+}
+```
+
+The examples below assume `Map`, `List`, `LinkedHashMap`, `Duration`, `Page`, `CompletableFuture`, `JsonNode` and the SDK classes are imported.
+
+### Maps, IDs and JsonNode results
+
+Attribute and query methods take `Map<String, ?>`. Top-level keys are sent literally; nested maps and lists pass through unchanged, including unknown keys. The SDK never mutates the maps or lists you pass in; forced fields are applied to copies. Query entries whose value is `null` are omitted, while `false` and `0` are kept. JSON bodies preserve explicit `null` values; use a mutable map such as `LinkedHashMap` when a body needs a `null` value, because `Map.of` rejects nulls.
+
+```java
+Map<String, Object> attrs = new LinkedHashMap<>();
+attrs.put("email", "ada@example.com");
+attrs.put("name", "Ada");
+attrs.put("company_id", null); // explicit JSON null in the request body
+client.contacts().create(attrs);
+```
+
+Single-record methods unwrap the envelope named by that method and return the record as `JsonNode`. Whole-body methods return the complete response body. List methods wrap the records and pagination metadata in a `Page`; records are `JsonNode` values. Unknown response keys are preserved, empty 2xx bodies return `null` from single/whole-body methods (or an empty `Page` from list methods), and a non-empty 2xx invalid JSON body raises `ApiError`.
+
+IDs in JSON results are `JsonNode` values, not Java strings or numbers. Convert them before passing them as positional IDs: `contact.get("id").asLong()`, `tag.get("id").asLong()` or `article.get("slug_id").asText()`. Positional IDs accept a non-null, non-blank string or integer, reject `.` and `..` locally before I/O, and reject a `JsonNode` passed directly. Parent IDs are validated before child IDs.
+
+### Synchronous and CompletableFuture calls
+
+Every resource method has an async counterpart named with an `Async` suffix that returns `CompletableFuture<T>`. Both forms share request construction, input validation, parsing and retry rules. Input validation failures complete an async future exceptionally with the same `IllegalArgumentException` the synchronous method throws.
+
+```java
+CompletableFuture<JsonNode> future = client.contacts().findAsync(42);
+future.thenAccept(contact ->
+    System.out.println(contact.path("email").asText()));
+```
+
+`get()` throws `ExecutionException` whose `getCause()` is the SDK exception; `join()` wraps it in `CompletionException`. See [Errors](#errors) for an example. `Page.nextPageAsync()` lets you fetch subsequent pages on demand.
+
+### Client lifetime
+
+`GistClient` owns the transport, its connection pool, its scheduler and one cached instance of each resource reader (`client.contacts() == client.contacts()`). Create one client per configuration, share it across threads, and close it when finished with try-with-resources or `close()`. Closing is idempotent, cancels active operations, and makes later requests fail with `IllegalStateException`. Do not close a client while requests are still in flight. `toString()` shows the class and base URL only, and there is no public accessor for the access token.
+
+## Configuration
+
+`GistClient.builder()` accepts:
+
+| Builder method | Default | Description |
+| --- | --- | --- |
+| `accessToken(String)` | required | API key or OAuth access token. Raw tokens and `"Bearer <token>"` are both accepted; the client always sends one `Authorization: Bearer <token>` header. |
+| `baseUrl(String)` | `"https://api.getgist.com"` | API base URL. Trailing slashes are stripped; credentials, query strings and fragments are rejected. The path prefix is preserved once on every request and pagination link. |
+| `openTimeout(Duration)` | `5s` | Connection open timeout. |
+| `readTimeout(Duration)` | `30s` | Response read timeout. |
+| `maxRetries(int)` | `2` | Extra attempts for retryable failures. Set to `0` to disable retries. |
+
+```java
+try (GistClient client = GistClient.builder()
+    .accessToken(System.getenv("GIST_API_KEY"))
+    .baseUrl("https://api.getgist.com")
+    .openTimeout(Duration.ofSeconds(5))
+    .readTimeout(Duration.ofSeconds(30))
+    .maxRetries(2)
+    .build()) {
+  System.out.println(client.baseUrl());
+}
+```
+
+Invalid options fail before any I/O with `IllegalArgumentException`:
+
+- The token is trimmed and one leading case-insensitive `Bearer` token plus separating whitespace is removed; it must then be non-empty printable ASCII (`U+0021` through `U+007E`) with no spaces or control characters. Invalid tokens are never echoed in the error message.
+- `baseUrl` must be an absolute `http` or `https` URL with a non-empty host and optional port; credentials, query strings, fragments and malformed URLs are rejected. HTTP redirects are not followed; a 3xx response raises plain `ApiError`.
+- Both timeouts must be positive and non-null. The transport caps both at `Duration.ofNanos(Long.MAX_VALUE)` (about 292 years) to prevent deadline overflow. `openTimeout` applies to connection establishment. System DNS resolution can block the calling thread outside this timeout, including on async calls. `readTimeout` applies to reading the response, including a stalled response body. `maxRetries` must be a non-negative integer.
+
+The HTTP client does not follow redirects or perform hidden transport retries; the SDK owns the whole attempt budget. See [Retries](#retries).
+
+## Authentication
+
+Use an API key from the Gist dashboard: [Settings → API key](https://app.getgist.com/projects/_/settings/api-key). Full API keys work on every endpoint. Read-only API keys allow GET requests and `conversations.search`; every other POST, PATCH or DELETE (including `contacts.batchCreate`, `assets.upload`, tag writes and `conversations.untag`) returns `403` (`PermissionError`).
+
+OAuth access tokens work only on the resources an app's scopes cover; elsewhere the API returns `401` (`AuthenticationError`). The SDK only sends the bearer token; OAuth grants and token refresh are outside the SDK.
+
+| Resource or operation | OAuth token |
+| --- | --- |
+| `contacts.find`, `list`, `findBy`, `create`, `delete`, `deleteBy`, `batchCreate` | Yes |
+| `contacts.batchStatus`, `contacts.companies`, `contacts.addCompany`, `contacts.removeCompany` | No: API key only |
+| `conversations` (including `search`) | Yes |
+| `events.list` | Yes |
+| `events.track` | No: API key only |
+| `tags` | Yes |
+| `teams`, `teammates` | Yes |
+| `client.tokenInfo` | Yes, with any valid token |
+| Subscription types, segments, forms, campaigns, companies, company properties, notes, pipelines, stages, deals, articles, collections, assets, news and ecommerce | No: API key only |
+
+The API rate limit is 100 requests per 10 seconds per workspace. Requests over the limit return `429` (`RateLimitError`); the client retries them as described under [Retries](#retries).
+
+## Contacts
+
+```java
+// List contacts (query params include page, per_page, order, order_by and filters)
+Page contacts = client.contacts().list(Map.of("per_page", 50, "page", 1));
+contacts.forEach(contact -> System.out.println(contact.path("email").asText()));
+
+// Find by id, email or user_id
+JsonNode byId = client.contacts().find(42);
+JsonNode byEmail = client.contacts().findBy(Map.of("email", "ada@example.com"));
+JsonNode byUserId = client.contacts().findBy(Map.of("user_id", "user-123"));
+
+// Create or update (upsert) by id, email or user_id
+JsonNode created = client.contacts().create(Map.of(
+    "email", "ada@example.com", "name", "Ada Lovelace"));
+JsonNode updated = client.contacts().create(Map.of("id", 42, "name", "Ada Byron"));
+JsonNode identified = client.contacts().create(Map.of(
+    "user_id", "user-123", "email", "ada@example.com"));
+
+// Delete by id, email or user_id
+client.contacts().delete(42);
+client.contacts().deleteBy(Map.of("email", "ada@example.com"));
+client.contacts().deleteBy(Map.of("user_id", "user-123"));
+
+// Batch create and check import status
+JsonNode batch = client.contacts().batchCreate(Map.of(
+    "contacts", List.of(
+        Map.of("email", "ada@example.com"),
+        Map.of("email", "grace@example.com"))));
+JsonNode batchStatus = client.contacts().batchStatus(batch.get("batch_id").asText());
+```
+
+`findBy` and `deleteBy` take exactly one non-blank `"email"` or `"user_id"` and raise `IllegalArgumentException` otherwise; `find`, `delete` and `batchStatus` reject missing, blank or dot IDs locally. `create` is an upsert matched by `id`, then `user_id`, then `email`. Attribute fields use literal API names such as `email`, `user_id`, `name`, `custom_properties`, `tags` and `company_id`.
+
+Deletes run in the background: `find` can still return the contact for a few seconds after `delete`/`deleteBy`. `batchCreate` requires a `contacts` array locally and returns the whole body (including `batch_id` and `status`); the import runs asynchronously. `batchStatus` returns the whole body, including any `errors` entries once an import completes.
+
+Do not pass `email` or `user_id` to `contacts.list`: the server treats them as a single-contact lookup branch, leaving the page empty. Use `findBy` instead. The server enforces filter combination rules and maps invalid filters to `BadRequestError`.
+
+Companies a contact belongs to:
+
+```java
+Page companies = client.contacts().companies(42);
+JsonNode added = client.contacts().addCompany(42, Map.of("id", 7));
+client.contacts().addCompany(42, Map.of("external_id", "acme-1"));
+client.contacts().removeCompany(42, 7);
+```
+
+`contacts.companies` returns a page with at most one company and empty pagination metadata. `addCompany` links one company by `id` or `external_id`, replacing any existing link; `removeCompany` removes that link.
+
+## Conversations
+
+```java
+// List conversations (page, per_page up to 150, status, order, order_by,
+// updated_since, created_since, starting_after)
+Page conversations = client.conversations().list(
+    Map.of("status", "open", "per_page", 20, "page", 1));
+Page ordered = client.conversations().list(Map.of(
+    "order", "asc", "order_by", "updated_at", "updated_since", 1_700_000_000));
+Page cursor = client.conversations().list(Map.of("starting_after", "opaque-cursor"));
+
+// Find, create and delete
+long conversationId = 101;
+JsonNode conversation = client.conversations().find(conversationId);
+JsonNode newConversation = client.conversations().create(Map.of(
+    "from", Map.of("email", "ada@example.com"),
+    "body", "Hello"));
+client.conversations().delete(conversationId);
+
+// Close, snooze and reopen
+client.conversations().update(conversationId, Map.of(
+    "state", "closed", "teammate_id", 9));
+client.conversations().update(conversationId, Map.of(
+    "state", "snoozed", "snooze_until", 1_800_000_000, "teammate_id", 9));
+client.conversations().update(conversationId, Map.of(
+    "state", "open", "teammate_id", 9));
+
+// Messages and replies (message_type "reply" or "note")
+Page messages = client.conversations().messages(conversationId, Map.of("per_page", 50));
+Page messagesWithNotes = client.conversations().messages(
+    conversationId, Map.of("with_notes", true));
+client.conversations().reply(conversationId, Map.of(
+    "message_type", "reply",
+    "from", Map.of("type", "teammate", "teammate_id", 9),
+    "body", "Hi Ada!"));
+client.conversations().reply(conversationId, Map.of(
+    "message_type", "note",
+    "from", Map.of("type", "teammate", "teammate_id", 9),
+    "body", "Follow up next week"));
+
+// Assignment and priority
+client.conversations().assign(conversationId, Map.of(
+    "teammate_id", 9, "assignee_id", 9, "assignee_type", "teammate"));
+client.conversations().unassign(conversationId, Map.of("teammate_id", 9));
+client.conversations().prioritize(conversationId, Map.of(
+    "teammate_id", 9, "priority", "priority"));
+
+// Conversation counts
+JsonNode counts = client.conversations().counts();
+JsonNode teamCounts = client.conversations().teamCounts();
+JsonNode teammateCounts = client.conversations().teammateCounts();
+
+// Tag and untag a message
+client.conversations().tag(conversationId, Map.of(
+    "message_id", 500, "tags", "vip, trial"));
+// Conversation tags are separate from contact tags: take tag_id from the
+// conversation's "tags", not from tags.list.
+client.conversations().untag(conversationId, Map.of("message_id", 500, "tag_id", 12));
+```
+
+`conversations.create` requires `from` (a contact sender map with `id`, `user_id` or `email`) and `body`; `message_type: "note"` creates a note. `conversations.update` accepts `state`/`status`, `snooze_until`, `title`, `custom_properties` and actor fields such as `teammate_id`; state changes require an active teammate or bot actor server-side, and snoozed conversations require a future `snooze_until`. `messages` includes notes only when `with_notes` is literal `true`.
+
+`reply` requires `message_type`, `body` and `from`; the Java map uses the literal key `"from"`. Replying to a non-open conversation reopens it server-side. `assign` and `prioritize` require an actor (for example `teammate_id` or `email`); `unassign` forces `assignee_id: null` on a copy of the attributes, overriding any caller value without mutating the caller's map. `counts`, `teamCounts` and `teammateCounts` unwrap `conversation_count`.
+
+`tag` takes a comma-separated `tags` string and an optional `message_id`; server-side at most 5 tags can be applied to one message. Conversation tags are separate from contact tags, so take `tag_id` from the conversation's `"tags"` rather than `tags.list`. `untag` sends a JSON body on DELETE. `conversations.delete` soft-deletes the conversation.
+
+### Search
+
+```java
+List<Map<String, Object>> filter = List.of(
+    Map.of("criteria", List.of(
+        Map.of("key", "state", "operator", "=", "value", "open"))));
+
+Page results = client.conversations().search(filter, Map.of("per_page", 50));
+Page next = results.nextPage(); // re-POSTs the same filter_query body
+```
+
+`search()` and `search(Map<String, ?> params)` send an empty `filter_query: []` with the map as query options (`page`, `per_page`, `order`, `order_by`/`sort`, `status`, `updated_since`, `created_since`, `starting_after`). To send filter blocks, pass a `List` of block maps as the first argument to `search(Object filterQuery, Map<String, ?> params)`; `search(Map)` is the query-options overload, not a filter block. The search is always `POST /conversations/search` with `{"filter_query": ...}` in the JSON body. `nextPage()` and `autoPagingIterable()` re-POST the snapshotted original body to the link's path and query, never GET, and a POST 503 is not retried. See the API reference for the [`filter_query` schema](https://developers.getgist.com/api/#search-conversations); invalid filters return `BadRequestError`.
+
+## Events
+
+```java
+// List events; event_type "all" includes built-in events
+client.events().list(Map.of("event_type", "all", "per_page", 50));
+
+// Track an event
+client.events().track(Map.of(
+    "event_name", "Clicked Signup Button",
+    "email", "ada@example.com",
+    "properties", Map.of("plan", "pro")));
+```
+
+`events.track` takes `event_name`, one contact identifier (`id`, `user_id` or `email`) and optional unrestricted `properties` and `occurred_at`. OAuth tokens can call `events.list`; `events.track` is API-key only.
+
+## Tags
+
+```java
+// List, create and rename tags
+client.tags().list(Map.of("per_page", 50));
+JsonNode tag = client.tags().create(Map.of("name", "VIP"));
+long tagId = tag.get("id").asLong();
+client.tags().update(tagId, Map.of("name", "VIP customers"));
+
+// Tag contacts (creates the tag if needed); pass id for an existing tag
+client.tags().tagContacts(Map.of(
+    "name", "VIP", "contacts", List.of(Map.of("email", "ada@example.com"))));
+client.tags().tagContacts(Map.of(
+    "id", 727, "name", "VIP",
+    "contacts", List.of(Map.of("id", 42), Map.of("user_id", "user-123"))));
+
+// Remove a tag from contacts
+client.tags().untagContacts(Map.of(
+    "name", "VIP", "contacts", List.of(Map.of("email", "ada@example.com"))));
+client.tags().untagContacts(Map.of(
+    "id", 727, "name", "VIP", "contacts", List.of(Map.of("id", 42))));
+
+client.tags().delete(tagId);
+```
+
+`create` sends only `name`; `update` posts `id` and `name` (the server uses POST, not PATCH, for tag updates). `tagContacts` and `untagContacts` require a non-blank `name`, a non-empty `contacts` array of maps, and optional `id`; a null `id` is omitted. `untagContacts` copies each contact map with string keys and forces `untag: true`, leaving caller maps unchanged. Each contact map resolves by `id`, `user_id` or `email`.
+
+## Subscription types
+
+```java
+client.subscriptionTypes().list();
+client.subscriptionTypes().find(43);
+
+// Subscribe or unsubscribe a contact by email, user_id or contact_id
+client.subscriptionTypes().subscribe(43, Map.of("email", "ada@example.com"));
+client.subscriptionTypes().subscribe(43, Map.of("user_id", "user-123"));
+client.subscriptionTypes().subscribe(43, Map.of("contact_id", 42));
+client.subscriptionTypes().unsubscribe(43, Map.of("email", "ada@example.com"));
+```
+
+Subscription type operations are API-key only and are not paginated; list metadata is empty. `subscribe` forces `subscribed_status: true` and `unsubscribe` forces `subscribed_status: false`, overriding caller values on a copy. Provide one of `email`, `user_id` or `contact_id`; both methods return the whole response body rather than an envelope.
+
+## Segments
+
+```java
+client.segments().list(Map.of("page", 1, "per_page", 20, "include_count", true));
+client.segments().find(7, Map.of("include_count", true));
+```
+
+Segments are API-key only. `list` returns a `Page`; `find` accepts optional `include_count` and unwraps `segment`.
+
+## Forms
+
+```java
+client.forms().list(Map.of("page", 1, "per_page", 20));
+JsonNode form = client.forms().find(42161287);
+Page submissions = client.forms().submissions(42161287, Map.of(
+    "page", 1, "per_page", 50, "subscription_state", "active"));
+JsonNode subscribed = client.forms().subscribe(42161287, Map.of(
+    "fields", Map.of("name", "Ada", "email", "ada@example.com")));
+```
+
+`forms.find` sends `form_id` as a query parameter rather than a path segment. `submissions` returns a `Page` of `form_subscriptions` records. `subscribe` takes a `fields` map (with an `email` plus any configured required fields) and returns the whole flat acknowledgement/redirect body, including `confirmation_pending`; it has no envelope or error marker. All forms operations are API-key only; `list` and `submissions` use at most 60 items per page.
+
+## Campaigns
+
+```java
+client.campaigns().list(Map.of("page", 1, "per_page", 20));
+client.campaigns().find(39);
+client.campaigns().subscribe(39, Map.of("email", "ada@example.com"));
+client.campaigns().subscribe(39, Map.of("user_id", "user-123"));
+client.campaigns().unsubscribe(3, Map.of("email", "jane@example.com"));
+```
+
+`campaigns.subscribe` forces `id` from the positional argument over caller attributes; `campaigns.unsubscribe` forces both `id` and `unsubscribed: true`. Both return the whole response body, which includes the server's `"campaign"` wrapper. Campaigns are API-key only.
+
+## Teams
+
+```java
+client.teams().list();
+client.teams().find(814865);
+```
+
+`teams.list` returns a `Page` for the single active teams response; it is not paginated, so its pagination metadata is empty. Teams allow OAuth tokens with `read_teams`.
+
+## Teammates
+
+```java
+client.teammates().list();
+client.teammates().find(9539);
+client.teammates().findBy(Map.of("email", "agent@example.com"));
+```
+
+`teammates.list` is not paginated and its metadata is empty. `findBy` requires a non-blank `"email"`. **Until the API is fixed**, when no active teammate matches, `teammates.find` and `teammates.findBy` raise `ServerError` (the API answers HTTP 500 instead of 404; defect #111). If the server returns 404, the client raises `NotFoundError` as usual. Teammates allow OAuth tokens with `read_teammates`.
+
+## Companies
+
+```java
+// List companies (external_id and domain are not filters: use findBy)
+client.companies().list(Map.of("page", 1, "per_page", 20));
+
+// Find by id, external_id or domain
+JsonNode company = client.companies().find(7);
+client.companies().findBy(Map.of("external_id", "acme-1"));
+client.companies().findBy(Map.of("domain", "acme.com"));
+
+// Create or update: matches an existing company by external_id, then domain
+client.companies().create(Map.of(
+    "external_id", "acme-1", "name", "Acme", "domain", "acme.com"));
+client.companies().update(7, Map.of("name", "Acme Inc"));
+client.companies().delete(7);
+
+// List a company's contacts
+client.companies().contacts(7);
+
+// Company properties (custom fields)
+client.companyProperties().list();
+client.companyProperties().create(Map.of(
+    "name", "Monthly Spend",
+    "data_type", "number",
+    "description", "MRR in USD"));
+```
+
+`companies.list` rejects `external_id` and `domain` locally with an `IllegalArgumentException` naming the field and pointing to `companies.findBy`; `findBy` requires exactly one non-blank `external_id` or `domain`. Conflicts such as duplicate `external_id`/`domain` return HTTP 409 and raise plain `ApiError`. `companies.contacts` returns a `Page`. `companyProperties.list` is not paginated and `create` takes `name`, `data_type` (`string`, `number`, `boolean` or `date`) and optional `description`. Companies and company properties are API-key only.
+
+## Notes
+
+```java
+// Notes on a contact
+client.contactNotes().list(42);
+JsonNode note = client.contactNotes().create(42, Map.of(
+    "content", "Called about renewal", "author_id", 9));
+long noteId = note.get("id").asLong();
+client.contactNotes().find(42, noteId);
+client.contactNotes().update(42, noteId, Map.of("content", "Updated note"));
+client.contactNotes().delete(42, noteId);
+
+// Company notes use the same methods with a company id
+client.companyNotes().list(7);
+client.companyNotes().create(7, Map.of(
+    "content", "Renewal note", "author_id", 9));
+```
+
+`contactNotes()` and `companyNotes()` are separate `Notes` instances bound to the contacts and companies paths; every method takes the parent id first and the note id second for `find`, `update` and `delete`. `content` and `author_id` are required on create; `author_id` must identify an active teammate server-side, and update accepts optional `updated_by_id`. Notes are API-key only.
+
+## Pipelines and stages
+
+```java
+// Pipelines
+client.pipelines().list();
+client.pipelines().find(3);
+client.pipelines().create(Map.of(
+    "name", "Sales",
+    "stages", List.of(
+        Map.of("name", "Lead", "probability", 10),
+        Map.of("name", "Won", "probability", 100))));
+client.pipelines().update(3, Map.of("name", "Sales"));
+// Deleting a pipeline that still has deals raises plain ApiError with status 409.
+client.pipelines().delete(3);
+
+// Stages belong to a pipeline
+client.stages().list(3);
+client.stages().find(3, 11);
+client.stages().create(3, Map.of("name", "Demo", "probability", 50));
+client.stages().update(3, 11, Map.of("name", "Demo booked"));
+client.stages().delete(3, 11);
+```
+
+Pipelines and stages are not paginated, so list pages have empty metadata. `stages` methods take `pipelineId` before the stage id. Omitting `stages` on create uses the server's default stages; supplied stages need a non-blank `name` and `probability`. Won/lost stages reject `probability` and `position` changes on update and cannot be deleted. A pipeline or stage holding deals returns HTTP 409 and raises plain `ApiError` (not `ServerError`). Both resources are API-key only.
+
+## Deals
+
+```java
+// List deals (external_id is not a filter: use findBy)
+client.deals().list(Map.of("pipeline_id", 3, "status", "open"));
+client.deals().find(21);
+client.deals().findBy(Map.of("external_id", "crm-21"));
+
+// Create or update: matches an existing deal by external_id
+client.deals().create(Map.of(
+    "external_id", "crm-21",
+    "name", "Acme renewal",
+    "stage_id", 11,
+    "amount", 4990));
+client.deals().update(21, Map.of("amount", 5000));
+client.deals().delete(21);
+```
+
+`deals.list` rejects `external_id` locally and points to `deals.findBy`; `findBy` requires a non-blank `external_id`. `deals.create` is an upsert matched by `external_id`; new deals need `name` and `stage_id`. Duplicate `external_id` values return HTTP 409 plain `ApiError`. Deals are API-key only.
+
+## Articles and collections
+
+```java
+// Ids are the slug_id from API responses
+client.articles().list(Map.of("status", "published"));
+client.articles().find("how-to-reset");
+client.articles().search(Map.of("search_text", "refund"));
+client.articles().settings();
+
+// Create, update and delete articles; parent_id is a collection slug_id
+client.articles().create(Map.of(
+    "parent_id", "getting-started",
+    "translations", Map.of("en", Map.of(
+        "title", "Refunds",
+        "description", "How refunds work",
+        "html_text", "<p>Refunds</p>",
+        "status", "draft",
+        "author_id", 9))));
+client.articles().update("how-to-reset", Map.of(
+    "translations", Map.of("en", Map.of(
+        "title", "Refund policy",
+        "html_text", "<p>Refunds</p>",
+        "status", "published",
+        "author_id", 9))));
+JsonNode deletedArticle = client.articles().delete("how-to-reset"); // whole body: message
+
+// Collections
+client.collections().list();
+client.collections().find("getting-started");
+client.collections().create(Map.of(
+    "translations", Map.of("en", Map.of("name", "Billing")),
+    "parent_collection_id", "getting-started"));
+client.collections().update("getting-started", Map.of(
+    "translations", Map.of("en", Map.of("name", "Getting started"))));
+JsonNode deletedCollection = client.collections().delete("getting-started"); // message
+```
+
+Article and collection IDs are their `slug_id` strings. Article write bodies use a `translations` map keyed by locale, with each translation carrying `title`, `html_text`, optional `description`, `status` (`draft` or `published`) and `author_id`; `parent_id` is the primary collection's slug id and `secondary_ids` lists additional collection slug ids. Collection write bodies use locale-keyed `translations` values with `name`, optional `description`/`icon`, and `parent_collection_id` for nesting. Deletes return the whole `{"message": ...}` body. Articles and collections are API-key only; article list/search responses use the `page` metadata key, which `Page` reads via its fallback.
+
+**Until the API is fixed:**
+
+- `articles.list` without `status` returns only drafts; pass `Map.of("status", "published")` for published articles.
+- `articles.list(Map.of("collection_id", ...))` currently raises `ServerError` (HTTP 500).
+- The page links of `articles.search` drop `search_text` and other unlisted filters, so `nextPage()` and `autoPagingIterable()` return unfiltered results. Pass `page` yourself on each `articles.search` call together with the original `search_text` (for example `Map.of("search_text", "refund", "page", 2)`).
+- `collections.update` currently returns HTTP 500 (`ServerError`) until convertfox-external-api#97 is fixed; the smoke script skips it.
+
+## Assets
+
+```java
+// Upload a file by path; the result has url, content_type and size
+JsonNode asset = client.assets().upload("cover.png");
+
+// Or pass an InputStream (File and Path are also accepted) with explicit metadata
+try (InputStream file = Files.newInputStream(Path.of("cover.png"))) {
+  JsonNode uploaded = client.assets().upload(file, "cover.png", "image/png");
+}
+```
+
+`upload` accepts a path string, `Path`, `File` or readable `InputStream`; other values raise `IllegalArgumentException` before I/O. Paths are read once in binary mode and closed by the SDK. A caller stream is read once to the end and left open (not closed or rewound). Overloads are `upload(file)`, `upload(file, filename)`, `upload(file, filename, contentType)` and their `Async` forms.
+
+Both upload forms read the file on the calling thread. With `uploadAsync`, the HTTP request runs asynchronously after buffering. File read failures surface as `UncheckedIOException`, through the future for async calls.
+
+The default filename is the path basename or `upload` for a stream; the default content type is `application/octet-stream`. The SDK buffers the payload in memory and sends a single `multipart/form-data` part named `file` with a random `GistAPI-<32 hex>` boundary, exact `Content-Length`, and the correct multipart content type (never JSON). Filenames have CR/LF removed and `"`/`\` replaced with `%22`/`%5C`; CR/LF are stripped from the content type. The API accepts JPEG, PNG, GIF and WebP files up to 5 MB and sniffs the content server-side. Uploads are POSTs, so a 503 or ambiguous failure is not retried; 429 and pre-connect failures still follow [Retries](#retries). Assets are API-key only.
+
+## News
+
+```java
+// News centers
+client.newsCenters().list();
+client.newsCenters().find(1);
+
+// News items in a news center
+client.newsItems().list(1, Map.of("status", "live"));
+client.newsItems().find(1, 4);
+// cover_image_url can be an assets.upload url
+client.newsItems().create(1, Map.of(
+    "author_id", 9,
+    "status", "draft",
+    "translations", Map.of("en", Map.of(
+        "title", "New reports",
+        "content", "<p>New reports</p>"))));
+client.newsItems().update(1, 4, Map.of(
+    "translations", Map.of("en", Map.of("title", "Updated reports"))));
+client.newsItems().delete(1, 4); // whole body: message
+```
+
+News centers are not paginated and both news resources are API-key only. News items take the news center id first, then the item id. `list` accepts filters such as `status` (`draft`, `scheduled`, `live`, `paused` or `expired`), `label`, `order_by` and `order`; `create` requires `author_id` and locale-keyed `translations` with a title, while status defaults to draft. `cover_image_url` must be a URL returned by `assets.upload` for an uploaded JPEG, PNG or GIF. `newsItems.delete` returns the whole `{"message": ...}` body.
+
+## Ecommerce
+
+```java
+// client.ecommerce() groups seven cached resources. Stores have a store_id;
+// customers, products, variants, categories and orders use caller-supplied ids.
+// Only stores can be listed, and only carts can be deleted.
+JsonNode store = client.ecommerce().stores().create(Map.of(
+    "name", "Acme Store",
+    "domain", "https://shop.acme.com",
+    "currency_code", "USD"));
+String storeId = store.get("store_id").asText();
+client.ecommerce().stores().list();
+client.ecommerce().stores().find(storeId);
+client.ecommerce().stores().update(storeId, Map.of("name", "Acme"));
+
+client.ecommerce().customers().create(storeId, Map.of(
+    "customer_id", "c1",
+    "email_address", "ada@example.com",
+    "first_name", "Ada"));
+client.ecommerce().customers().find(storeId, "c1");
+client.ecommerce().customers().update(storeId, "c1", Map.of("last_name", "Lovelace"));
+
+client.ecommerce().categories().create(storeId, Map.of(
+    "category_id", "cat1", "name", "Widgets"));
+client.ecommerce().categories().find(storeId, "cat1");
+client.ecommerce().categories().update(storeId, "cat1", Map.of("name", "Widgets and gadgets"));
+
+client.ecommerce().products().create(storeId, Map.of(
+    "product_id", "p1", "title", "Widget", "price", 1000));
+client.ecommerce().products().find(storeId, "p1");
+client.ecommerce().products().update(storeId, "p1", Map.of("price", 1200));
+
+client.ecommerce().variants().create(storeId, "p1", Map.of(
+    "product_variant_id", "v1", "title", "Large widget", "price", 1200));
+client.ecommerce().variants().find(storeId, "p1", "v1");
+client.ecommerce().variants().update(storeId, "p1", "v1", Map.of("price", 1300));
+
+List<Map<String, Object>> lineItems = List.of(Map.of(
+    "product_id", "p1",
+    "product_variant_id", "v1",
+    "quantity", 1,
+    "price", 1200));
+
+// Create or replace the customer's active cart, then remove it
+client.ecommerce().carts().create(storeId, "c1", Map.of(
+    "currency_code", "USD",
+    "order_total", 1200,
+    "line_items", lineItems,
+    "checkout_url", "https://shop.acme.com/cart"));
+client.ecommerce().carts().delete(storeId, "c1");
+
+// Orders need processed_at; updates must send line_items too
+client.ecommerce().orders().create(storeId, Map.of(
+    "order_id", "o1",
+    "customer_id", "c1",
+    "currency_code", "USD",
+    "order_total", 1200,
+    "financial_status", "pending",
+    "processed_at", "2026-12-18T10:00:00",
+    "line_items", lineItems));
+client.ecommerce().orders().update(storeId, "o1", Map.of(
+    "financial_status", "paid",
+    "line_items", lineItems));
+```
+
+`stores.list` returns only custom stores as a `Page`; it is not paginated. `stores.create` also updates an existing custom store that matches the domain host. Seven cached resources hang off `client.ecommerce()`: `stores()`, `customers()`, `orders()`, `products()`, `variants()`, `categories()` and `carts()`. Store records include generated `store_id`; customer, category, product, variant and order IDs are the strings passed on create. `carts.create` upserts the customer's active cart and needs a non-empty `line_items` array plus `order_total`; `carts.delete` removes the cart. Creating an order requires `processed_at` (an ISO 8601 date-time string), and order updates still require a non-empty `line_items` array. Ecommerce is API-key only.
+
+## Workspace
+
+```java
+JsonNode info = client.tokenInfo();
+String workspaceId = info.get("workspace_id").asText();
+```
+
+`tokenInfo` (and `tokenInfoAsync`) returns the whole token-info object, not an unwrapped record; it expects `workspace_id` and raises `UnprocessableEntityError` with the actual status if a 2xx body omits `workspace_id` and carries errors. Any valid token, including OAuth and read-only API keys, can call it. Alongside `workspace_id`, the server returns token metadata such as `token_type` and `expires_in` (0); OAuth tokens can add app and scope fields.
+
+## Pagination
+
+List methods return a `Page`, which wraps the records from **one page** and implements `Iterable<JsonNode>`. It exposes `size()`, `isEmpty()`, `get(int)` (returns `null` when out of range), `records()` (a copy of the record list), `pages()` (a copy of the pagination metadata), `iterator()`, `hasNextPage()`, `nextPage()`, `nextPageAsync()` and `autoPagingIterable()`.
+
+```java
+Page page = client.contacts().list(Map.of("per_page", 2));
+
+for (JsonNode contact : page) { // iterating this page performs no I/O
+  System.out.println(contact.path("email").asText());
+}
+page.size();
+page.isEmpty();
+page.get(0);
+page.hasNextPage();
+
+Page nextPage = page.nextPage(); // another Page, or null when there is no next page
+CompletableFuture<Page> asyncNext = page.nextPageAsync();
+
+// Iterate every page lazily: the next page is fetched only when iteration reaches it
+for (JsonNode contact : page.autoPagingIterable()) {
+  System.out.println(contact.path("email").asText());
+}
+```
+
+`size`, `isEmpty`, `get`, `records`, `pages`, `hasNextPage`, ordinary iteration and stopping early never perform network I/O. Records are read from the method's record key; a missing key or non-array value (including `{}` for conversations) yields an empty page. Pagination metadata is the object in `pages`, falling back to an object in `page`, or `{}` if neither exists; `hasNextPage()` is true only when `next` is a non-empty string. List endpoints that are not paginated still return a `Page` with empty metadata and `hasNextPage()` false.
+
+`nextPage()` and `nextPageAsync()` fetch exactly one page through the link, returning `null` (or a completed `null` future) at the end and applying the same retry, error, marker and parsing rules to that page. `autoPagingIterable()` starts with the current page's records and stops when there is no next link or a link repeats in the chain. If fetching a page fails, further calls on that iterator rethrow the failure without sending another request. For asynchronous traversal, call `nextPageAsync()` only when you need the next page; the SDK never prefetches:
+
+```java
+Page current = client.contacts().listAsync().get();
+while (true) {
+  for (JsonNode contact : current) {
+    System.out.println(contact.path("email").asText());
+  }
+  if (!current.hasNextPage()) {
+    break;
+  }
+  current = current.nextPageAsync().get();
+}
+```
+
+Link following accepts relative links and absolute `http`/`https` links. Only the link's path and query are used, against the configured `baseUrl` scheme, host and port, so a token is never sent to a foreign host. Unparseable links and unsupported/opaque schemes raise base `Error` before any request. If a link path already starts with the configured base path prefix, that prefix is stripped before the path is resolved against `baseUrl`, so prefixes are not duplicated. Pagination calls on conversation search re-POST the original JSON body and never use GET.
+
+### Conversations cursor
+
+`conversations.list` accepts `starting_after` for cursor pagination. Send the same `order`, `order_by` and filters on every request; cursors only work with `order_by` set to `updated_at` or `created_at`. When more rows exist, `pages` contains `starting_after` (and a `next` link):
+
+```java
+Map<String, Object> params = new LinkedHashMap<>();
+params.put("order", "asc");
+params.put("order_by", "updated_at");
+params.put("updated_since", 1_700_000_000);
+while (true) {
+  Page conversations = client.conversations().list(params);
+  for (JsonNode conversation : conversations) {
+    System.out.println(conversation.get("id").asInt());
+  }
+  JsonNode cursor = conversations.pages().get("starting_after");
+  if (cursor == null || !cursor.isTextual() || cursor.asText().isEmpty()) {
+    break;
+  }
+  params.put("starting_after", cursor.asText());
+}
+```
+
+The server's cursor is opaque; the SDK preserves it in links and queries. `nextPage()` and `autoPagingIterable()` also work for conversations because the `pages.next` link already carries the cursor.
+
+## Errors
+
+All SDK errors inherit from `com.getgist.api.Error`, which extends `RuntimeException`. Local misuse raises `IllegalArgumentException` (not an SDK `Error`). Async methods complete their future exceptionally with the same exception the synchronous form raises; `get()` exposes it as `ExecutionException.getCause()` and `join()` as `CompletionException.getCause()`.
+
+| Class | Source | Notes |
+| --- | --- | --- |
+| `Error` | Base class | Parent of every SDK error. |
+| `ConnectionError` | Network/transport failure | Wraps the original exception as `getCause()`; message includes the underlying exception class and message, never credentials. |
+| `ApiError` | Any non-2xx response, invalid 2xx JSON, or 2xx error body | Base API error. Exposes `getStatus()` (`Integer`), `getHeaders()` (lowercase-key `Map<String, List<String>>`), `getBody()` (raw body string), `getErrors()` (only object entries from the body's `errors` array as `JsonNode`), `getCode()` (first structured error's `code`, or `null`) and `getMessage()`. |
+| `BadRequestError` | 400 | |
+| `AuthenticationError` | 401 | Invalid token, or an OAuth token on a resource it cannot access. |
+| `PermissionError` | 403 | Includes a read-only API key attempting a write. |
+| `NotFoundError` | 404 | |
+| `UnprocessableEntityError` | 422, or any 2xx error body | HTTP 200/other 2xx with `errors` and no expected marker retains the actual status (usually 200). |
+| `RateLimitError` | 429 | Adds `getLimit()` (`Long`, from `x-ratelimit-limit`) and `getResetAt()` (`Instant`, from `x-ratelimit-reset` epoch seconds); both `null` when absent or invalid. |
+| `ServerError` | Any 5xx | |
+| plain `ApiError` | Other statuses | Includes 409, 413 and 3xx (redirects are not followed). |
+
+Error message extraction uses the first object entry in `errors` (its `code` and non-empty `message`); only when the `errors` array contains no objects does it use the first non-empty string entry in that array. It then falls back to a top-level `errors` string, `message`, or `error`, and finally to `HTTP <status>` or `The API returned errors with HTTP <status>` for a 2xx error body. Empty/blank strings and non-object error entries are ignored for messages; invalid UTF-8 is replaced so error text is valid UTF-8. Non-JSON error bodies are preserved in `getBody()` with the status fallback message, and headers are keyed in lowercase.
+
+Some API failures come back as HTTP 2xx with a body such as `{"errors":["Something went wrong. Please try again later."]}`. When a method expects a record or list and the body lacks that expected key/marker but has a non-blank `errors` string, non-empty `errors` array or non-empty `errors` object, the SDK raises `UnprocessableEntityError` with the actual status before unwrapping. An empty `errors` array/object or blank/scalar `errors` does not trigger, and a present marker wins. Whole-body operations without a marker — `contacts.batchStatus`, `subscriptionTypes.subscribe`/`unsubscribe`, `forms.subscribe`, `campaigns.subscribe`/`unsubscribe` — return such a body unchanged; `contacts.batchStatus` legitimately surfaces import `errors`. Missing envelopes otherwise return the whole parsed body, non-object JSON is returned unchanged by single-record methods (and yields an empty `Page` for lists), and a 2xx invalid JSON body raises plain `ApiError` with message `Invalid JSON in response (HTTP <status>)`. A 2xx invalid JSON or error body is never retried.
+
+```java
+try {
+  JsonNode contact = client.contacts().find(42);
+} catch (NotFoundError e) {
+  System.out.println("Contact not found (HTTP " + e.getStatus() + "): " + e.getMessage());
+} catch (RateLimitError e) {
+  System.out.println("Rate limited; limit=" + e.getLimit() + " reset_at=" + e.getResetAt());
+} catch (ApiError e) {
+  System.out.println("API error (HTTP " + e.getStatus() + "): " + e.getMessage()
+      + " code=" + e.getCode());
+} catch (ConnectionError e) {
+  System.out.println("Could not reach Gist: " + e.getMessage()
+      + " (caused by " + (e.getCause() == null ? "unknown" : e.getCause().getClass().getName()) + ")");
+}
+```
+
+Async failures expose the same cause:
+
+```java
+CompletableFuture<JsonNode> future = client.contacts().findAsync(42);
+try {
+  JsonNode contact = future.get();
+} catch (ExecutionException e) {
+  Throwable error = e.getCause();
+  if (error instanceof NotFoundError) {
+    System.out.println("Contact not found: " + error.getMessage());
+  } else if (error instanceof ApiError) {
+    ApiError apiError = (ApiError) error;
+    System.out.println("API error (HTTP " + apiError.getStatus() + "): " + apiError.getMessage());
+  }
+} catch (InterruptedException e) {
+  Thread.currentThread().interrupt();
+}
+```
+
+## Retries
+
+The client makes at most `maxRetries` extra attempts per call (default `2`, so at most 3 total); one shared budget covers all retry reasons in that call, and `0` disables retries. Automatic transport retries and redirect following are disabled. After the last allowed attempt, the final `ApiError` subclass or `ConnectionError` (wrapping the last transport cause) is raised.
+
+| Failure | GET | POST, PATCH, DELETE | Delay |
+| --- | --- | --- | --- |
+| HTTP 429 | Retry | Retry | If `X-RateLimit-Reset` is in the future, wait until then capped at 10 seconds; otherwise fallback 1, 2, 4, 8, 10 seconds (capped at 10). |
+| Pre-connection failure (DNS failure, refused/unreachable connection, open/connect timeout before the request is sent) | Retry | Retry | `0.5 s × 2^attempt` plus 0–25% positive jitter, capped at 10 s (attempt 0: 0.5–0.625 s, attempt 1: 1–1.25 s, ...). |
+| TLS handshake/certificate verification failure while connecting | Never | Never | — |
+| Post-connect transport failure (read timeout, connection reset/closed without a valid response, truncated/malformed response, TLS or network error after connect) | Retry | Never | Same 0.5 s base plus 0–25% jitter, capped at 10 s. |
+| HTTP 502, 503, 504 | Retry | Never | Same backoff with jitter. |
+| HTTP 500, other 5xx except 502–504, and other 4xx except 429 | Never | Never | — |
+| 2xx invalid JSON or error body, or 3xx redirect | Never | Never | — |
+
+A write that may have reached the server is never replayed: read timeouts, resets, lost responses and 502/503/504 on POST, PATCH or DELETE raise immediately (a POST receiving 503 makes exactly one request). 429 is safe to retry on every verb because rate-limited requests do not execute in the app. 429 delay uses the rate-limit reset timestamp until it is capped at 10 seconds; absent, invalid or past reset headers use the 1, 2, 4, 8, 10-second fallback. All delays are capped at 10 seconds.
+
+## Thread safety
+
+Cancelling or timing out the future returned by an SDK method stops pending retries and attempts to cancel in-flight work. A timeout cannot undo a write the server already received. Check its outcome before resubmitting. A timeout on a separate dependent stage does not cancel the original future.
+
+One `GistClient` can be shared across threads. Resource readers are cached and hold no per-request mutable state, requests use the client's Apache HttpClient 5 pool independently, and token/configuration state is isolated per client. Caller maps, lists and nested values are never mutated; bodies and next-page requests snapshot their input so later caller changes cannot affect retries or pagination. Each `Page` is a snapshot of one response; closing a client cancels active operations, so keep the client open until all futures/pages have finished using it.
+
+## Java versions
+
+Requires Java 11 or later. The build compiles with Maven's `maven.compiler.release=11`; the SDK sends `User-Agent: gist-api-java/1.0.0 java/<runtime version>` (version injected from the build). Response parsing uses Jackson’s default stream constraints, including its limit of 20 million characters per JSON string in the declared dependency version. Runtime dependencies are Jackson 2 Databind 2.17.2 and Apache HttpClient 5.7.
+
+## Development
+
+From the SDK checkout, with a JDK 11+ and Maven on `PATH`:
+
+```sh
+mvn clean verify
+```
+
+This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 130 operations in both synchronous and `Async` form and 442 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
+
+```sh
+scripts/parity
+scripts/parity ../docs/sdk/contract.md
+```
+
+The second command applies when the SDK is checked out beside the Gist workspace docs; otherwise pass the path to `docs/sdk/contract.md`. `scripts/verify-consumer` verifies the built artifact from a clean consumer before release; see [RELEASING.md](RELEASING.md).
+
+### Smoke test
+
+`scripts/smoke` is a manual live smoke test and is **never run in CI**. It makes live writes, creates, updates and deletes records across the API, uploads a PNG and adds ecommerce records; some ecommerce and uploaded records cannot be deleted by the API, so demo records may remain. It calls the production API. Use only the designated demo workspace. Set its key in the environment through your secret manager, then run the command below.
+
+```sh
+scripts/smoke
+```
+
+The script refuses arguments and a missing or blank `GIST_API_KEY`. It always uses `https://api.getgist.com` (no base URL override) and, before any write, calls `GET /token/info` and requires `workspace_id` to be exactly `4uowcpnl`; any failure, malformed response or mismatch aborts before writes. Invalid client configuration aborts without leaking the key. Do not paste a real key into shared shell history, logs or committed files; pass the demo key through the environment. The runner prints counts and step names or skip reasons (not response bodies or credentials), skips `collections.update` while the API returns 500 (convertfox-external-api#97), and exits non-zero on any failure.
+
+## Releasing
+
+Verification never publishes. Publication is a separate, authorized release action: Maven Central setup, GPG signing, tag creation and Central publishing are described in [RELEASING.md](RELEASING.md). Before publishing, `scripts/verify-consumer` checks the binary, sources, Javadoc and POM from a clean consumer.
+
+## License
+
+MIT. See [LICENSE](LICENSE). Release notes are in [CHANGELOG.md](CHANGELOG.md).

@@ -1,0 +1,255 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    name: Validate release tag and changelog
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - name: Check the tag is on main
+        env:
+          TAG_SHA: ${{ github.sha }}
+        run: |
+          if ! git merge-base --is-ancestor "$TAG_SHA" origin/main; then
+            echo "::error::Tag ${GITHUB_REF_NAME} is not on main." >&2
+            exit 1
+          fi
+
+      - name: Check the tag, POM version and dated changelog
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import os
+          import re
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+
+          def fail(message):
+              print(f"::error::{message}", file=sys.stderr)
+              sys.exit(1)
+
+
+          tag = os.environ.get("RELEASE_TAG", "")
+          if os.environ.get("GITHUB_REF_TYPE") not in ("tag", ""):
+              fail("Release guard must run for a tag.")
+          if os.environ.get("GITHUB_REF") not in ("", f"refs/tags/{tag}"):
+              fail("GITHUB_REF does not match the release tag.")
+          if not tag:
+              fail("RELEASE_TAG is required.")
+          if os.environ.get("GITHUB_REF_NAME") not in ("", tag):
+              fail("GITHUB_REF_NAME does not match the release tag.")
+
+          try:
+              root = ET.parse("pom.xml").getroot()
+          except (OSError, ET.ParseError) as exc:
+              fail(f"Cannot read pom.xml: {exc}")
+          namespace = {"m": "http://maven.apache.org/POM/4.0.0"}
+
+          def project_text(name):
+              element = root.find(f"m:{name}", namespace)
+              if element is None or element.text is None or not element.text.strip():
+                  fail(f"pom.xml is missing project {name}.")
+              return element.text.strip()
+
+          group_id = project_text("groupId")
+          artifact_id = project_text("artifactId")
+          version = project_text("version")
+          if group_id != "com.getgist" or artifact_id != "gist-api":
+              fail(
+                  f"pom.xml coordinates must be com.getgist:gist-api, found {group_id}:{artifact_id}."
+              )
+          if not re.fullmatch(r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)", version):
+              fail(f"pom.xml version must be a stable major.minor.patch version, found {version}.")
+          if tag != f"v{version}":
+              fail(f"Tag {tag!r} does not match pom.xml version v{version}.")
+
+          version_resource = Path("src/main/resources/com/getgist/api/version.properties")
+          try:
+              version_properties = version_resource.read_text(encoding="utf-8")
+          except OSError as exc:
+              fail(f"Cannot read {version_resource}: {exc}")
+          if version_properties.strip() != "version=${project.version}":
+              fail("version.properties must contain version=${project.version}.")
+
+          for doc in ("LICENSE", "README.md"):
+              path = Path(doc)
+              try:
+                  content = path.read_text(encoding="utf-8")
+              except OSError as exc:
+                  fail(f"Cannot read {doc}: {exc}")
+              if not content.strip():
+                  fail(f"{doc} is empty.")
+
+          readme = Path("README.md").read_text(encoding="utf-8")
+          if f"gist-api-java/{version} java/" not in readme:
+              fail("README User-Agent must match the release version.")
+          if f"<artifactId>gist-api</artifactId>\n  <version>{version}</version>" not in readme or f'implementation("com.getgist:gist-api:{version}")' not in readme:
+              fail("README Maven and Gradle examples must match the release version.")
+
+          try:
+              changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          except OSError as exc:
+              fail(f"Cannot read CHANGELOG.md: {exc}")
+          lines = changelog.splitlines()
+          prefix = f"## {version}"
+          version_headings = []
+          for index, line in enumerate(lines):
+              if line.startswith(prefix) and (
+                  len(line) == len(prefix) or line[len(prefix)] in " (\t"
+              ):
+                  version_headings.append((index, line))
+          if len(version_headings) != 1:
+              fail(f"CHANGELOG.md must contain exactly one section for {version}.")
+          heading_index, heading_line = version_headings[0]
+          escaping = re.escape(version)
+          match = re.fullmatch(rf"## {escaping} \((\d{{4}}-\d{{2}}-\d{{2}})\)", heading_line)
+          if not match:
+              fail(
+                  f"CHANGELOG.md section for {version} must be dated "
+                  f"'## {version} (YYYY-MM-DD)'."
+              )
+          date_text = match.group(1)
+          try:
+              parsed_date = datetime.date.fromisoformat(date_text)
+          except ValueError:
+              fail(f"CHANGELOG.md section for {version} has an invalid calendar date {date_text}.")
+          if parsed_date.isoformat() != date_text:
+              fail(f"CHANGELOG.md section for {version} has an invalid calendar date {date_text}.")
+          notes = []
+          for line in lines[heading_index + 1 :]:
+              if line.startswith("## "):
+                  break
+              notes.append(line)
+          notes_text = "\n".join(notes).strip()
+          if not notes_text:
+              fail(f"CHANGELOG.md section for {version} is empty.")
+          Path("release-notes.md").write_text(notes_text + "\n", encoding="utf-8")
+          print(f"Release guard passed for com.getgist:gist-api:{version} ({date_text}).")
+          PY
+
+      - name: Upload release notes
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-notes
+          path: release-notes.md
+          if-no-files-found: error
+
+  verify:
+    name: Java ${{ matrix.java }}
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ["11", "17", "21", "25"]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Java and Maven
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+
+      - name: Run tests, parity and packaging
+        run: mvn --batch-mode --no-transfer-progress clean verify
+
+  consumer:
+    name: Clean consumer (Java ${{ matrix.java }})
+    needs: guard
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ["11", "17"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Java and Maven
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+
+      - name: Verify isolated install and clean Java ${{ matrix.java }} consumer
+        run: scripts/verify-consumer
+
+  publish:
+    name: Sign and publish to Maven Central
+    needs: [guard, verify, consumer]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17, Maven Central credentials and GPG key
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          server-id: central
+          server-username-env-var: CENTRAL_PORTAL_USERNAME
+          server-password-env-var: CENTRAL_PORTAL_PASSWORD
+          gpg-private-key: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }}
+          gpg-passphrase-env-var: MAVEN_GPG_PASSPHRASE
+
+      - name: Sign and deploy through the Central Portal
+        env:
+          CENTRAL_PORTAL_USERNAME: ${{ secrets.CENTRAL_PORTAL_USERNAME }}
+          CENTRAL_PORTAL_PASSWORD: ${{ secrets.CENTRAL_PORTAL_PASSWORD }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
+        run: mvn --batch-mode --no-transfer-progress -Prelease -Dmaven.test.skip=true deploy
+
+  github-release:
+    name: Create GitHub release
+    needs: [guard, publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Download release notes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-notes
+          path: release-notes
+
+      - name: Create the GitHub release
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --notes-file release-notes/release-notes.md

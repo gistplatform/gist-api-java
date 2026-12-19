@@ -1,0 +1,971 @@
+{
+  "contract_sha256": "4235f3fe55fd1642b9195b6f9ca94f13ef6889f658a8aaf50bf50183d2c8d22b",
+  "operations": [
+    "client.token_info",
+    "contacts.list",
+    "contacts.find",
+    "contacts.find_by",
+    "contacts.create",
+    "contacts.delete",
+    "contacts.delete_by",
+    "contacts.batch_create",
+    "contacts.batch_status",
+    "contacts.companies",
+    "contacts.add_company",
+    "contacts.remove_company",
+    "conversations.list",
+    "conversations.search",
+    "conversations.find",
+    "conversations.create",
+    "conversations.update",
+    "conversations.delete",
+    "conversations.messages",
+    "conversations.reply",
+    "conversations.assign",
+    "conversations.unassign",
+    "conversations.prioritize",
+    "conversations.counts",
+    "conversations.team_counts",
+    "conversations.teammate_counts",
+    "conversations.tag",
+    "conversations.untag",
+    "events.list",
+    "events.track",
+    "tags.list",
+    "tags.create",
+    "tags.update",
+    "tags.tag_contacts",
+    "tags.untag_contacts",
+    "tags.delete",
+    "subscription_types.list",
+    "subscription_types.find",
+    "subscription_types.subscribe",
+    "subscription_types.unsubscribe",
+    "segments.list",
+    "segments.find",
+    "forms.list",
+    "forms.find",
+    "forms.submissions",
+    "forms.subscribe",
+    "campaigns.list",
+    "campaigns.find",
+    "campaigns.subscribe",
+    "campaigns.unsubscribe",
+    "teams.list",
+    "teams.find",
+    "teammates.list",
+    "teammates.find",
+    "teammates.find_by",
+    "companies.list",
+    "companies.find",
+    "companies.find_by",
+    "companies.create",
+    "companies.update",
+    "companies.delete",
+    "companies.contacts",
+    "company_properties.list",
+    "company_properties.create",
+    "contact_notes.list",
+    "contact_notes.find",
+    "contact_notes.create",
+    "contact_notes.update",
+    "contact_notes.delete",
+    "company_notes.list",
+    "company_notes.find",
+    "company_notes.create",
+    "company_notes.update",
+    "company_notes.delete",
+    "pipelines.list",
+    "pipelines.find",
+    "pipelines.create",
+    "pipelines.update",
+    "pipelines.delete",
+    "stages.list",
+    "stages.find",
+    "stages.create",
+    "stages.update",
+    "stages.delete",
+    "deals.list",
+    "deals.find",
+    "deals.find_by",
+    "deals.create",
+    "deals.update",
+    "deals.delete",
+    "articles.list",
+    "articles.find",
+    "articles.create",
+    "articles.update",
+    "articles.delete",
+    "articles.search",
+    "articles.settings",
+    "collections.list",
+    "collections.find",
+    "collections.create",
+    "collections.update",
+    "collections.delete",
+    "assets.upload",
+    "news_centers.list",
+    "news_centers.find",
+    "news_items.list",
+    "news_items.find",
+    "news_items.create",
+    "news_items.update",
+    "news_items.delete",
+    "ecommerce.stores.list",
+    "ecommerce.stores.find",
+    "ecommerce.stores.create",
+    "ecommerce.stores.update",
+    "ecommerce.customers.find",
+    "ecommerce.customers.create",
+    "ecommerce.customers.update",
+    "ecommerce.orders.create",
+    "ecommerce.orders.update",
+    "ecommerce.products.find",
+    "ecommerce.products.create",
+    "ecommerce.products.update",
+    "ecommerce.variants.find",
+    "ecommerce.variants.create",
+    "ecommerce.variants.update",
+    "ecommerce.categories.find",
+    "ecommerce.categories.create",
+    "ecommerce.categories.update",
+    "ecommerce.carts.create",
+    "ecommerce.carts.delete"
+  ],
+  "cases": [
+    "CORE-001",
+    "CORE-002",
+    "CORE-003",
+    "CORE-004",
+    "CORE-005",
+    "CORE-006",
+    "CORE-007",
+    "CORE-008",
+    "CORE-009",
+    "CORE-010",
+    "CORE-011",
+    "CORE-012",
+    "CORE-013",
+    "CORE-014",
+    "CORE-015",
+    "CORE-016",
+    "CORE-017",
+    "CORE-018",
+    "CORE-019",
+    "CORE-020",
+    "CORE-021",
+    "CORE-022",
+    "CORE-023",
+    "CORE-024",
+    "CORE-025",
+    "CORE-026",
+    "CORE-027",
+    "CORE-028",
+    "CORE-029",
+    "CORE-030",
+    "CORE-031",
+    "CORE-032",
+    "CORE-033",
+    "CORE-034",
+    "CORE-035",
+    "CORE-036",
+    "CORE-037",
+    "CORE-038",
+    "CORE-039",
+    "CORE-040",
+    "CORE-041",
+    "CORE-042",
+    "CORE-043",
+    "CORE-044",
+    "CORE-045",
+    "CORE-046",
+    "CORE-047",
+    "CORE-048",
+    "CORE-049",
+    "CORE-050",
+    "CORE-051",
+    "CORE-052",
+    "CORE-053",
+    "CORE-054",
+    "CORE-055",
+    "CORE-056",
+    "CORE-057",
+    "CORE-058",
+    "CORE-059",
+    "CORE-060",
+    "CORE-061",
+    "CORE-062",
+    "CORE-063",
+    "CORE-064",
+    "CORE-065",
+    "CORE-066",
+    "CORE-067",
+    "CORE-068",
+    "CORE-069",
+    "CORE-070",
+    "CORE-071",
+    "CORE-072",
+    "CORE-073",
+    "CORE-074",
+    "CORE-075",
+    "CORE-076",
+    "CORE-077",
+    "CORE-078",
+    "CORE-079",
+    "CORE-080",
+    "CORE-081",
+    "CORE-082",
+    "CORE-083",
+    "CORE-084",
+    "CORE-085",
+    "CORE-086",
+    "CORE-087",
+    "CORE-088",
+    "CORE-089",
+    "CORE-090",
+    "CORE-091",
+    "CORE-092",
+    "CORE-093",
+    "CORE-094",
+    "CORE-095",
+    "CORE-096",
+    "CORE-097",
+    "CORE-098",
+    "CORE-099",
+    "CORE-100",
+    "CORE-101",
+    "CORE-102",
+    "CORE-103",
+    "CORE-104",
+    "CORE-105",
+    "CORE-106",
+    "CORE-107",
+    "CORE-108",
+    "CORE-109",
+    "CORE-110",
+    "CORE-111",
+    "CORE-112",
+    "CORE-113",
+    "CORE-114",
+    "CORE-115",
+    "CORE-116",
+    "CORE-117",
+    "CORE-118",
+    "CORE-119",
+    "CORE-120",
+    "CORE-121",
+    "CORE-122",
+    "CORE-123",
+    "CORE-124",
+    "CORE-125",
+    "CORE-126",
+    "CORE-127",
+    "CORE-128",
+    "CORE-129",
+    "CORE-130",
+    "CORE-131",
+    "CORE-132",
+    "RES-001",
+    "RES-002",
+    "RES-003",
+    "RES-004",
+    "RES-005",
+    "RES-006",
+    "RES-007",
+    "RES-008",
+    "RES-009",
+    "RES-010",
+    "RES-011",
+    "RES-012",
+    "RES-013",
+    "RES-014",
+    "RES-015",
+    "RES-016",
+    "RES-017",
+    "RES-018",
+    "RES-019",
+    "RES-020",
+    "RES-021",
+    "RES-022",
+    "RES-023",
+    "RES-024",
+    "RES-025",
+    "RES-026",
+    "RES-027",
+    "RES-028",
+    "RES-029",
+    "RES-030",
+    "RES-031",
+    "RES-032",
+    "RES-033",
+    "RES-034",
+    "RES-035",
+    "RES-036",
+    "RES-037",
+    "RES-038",
+    "RES-039",
+    "RES-040",
+    "RES-041",
+    "RES-042",
+    "RES-043",
+    "RES-044",
+    "RES-045",
+    "RES-046",
+    "RES-047",
+    "RES-048",
+    "RES-049",
+    "RES-050",
+    "RES-051",
+    "RES-052",
+    "RES-053",
+    "RES-054",
+    "RES-055",
+    "RES-056",
+    "RES-057",
+    "RES-058",
+    "RES-059",
+    "RES-060",
+    "RES-061",
+    "RES-062",
+    "RES-063",
+    "RES-064",
+    "RES-065",
+    "RES-066",
+    "RES-067",
+    "RES-068",
+    "RES-069",
+    "RES-070",
+    "RES-071",
+    "RES-072",
+    "RES-073",
+    "RES-074",
+    "RES-075",
+    "RES-076",
+    "RES-077",
+    "RES-078",
+    "RES-079",
+    "RES-080",
+    "RES-081",
+    "RES-082",
+    "RES-083",
+    "RES-084",
+    "RES-085",
+    "RES-086",
+    "RES-087",
+    "RES-088",
+    "RES-089",
+    "RES-090",
+    "RES-091",
+    "RES-092",
+    "RES-093",
+    "RES-094",
+    "RES-095",
+    "RES-096",
+    "RES-097",
+    "RES-098",
+    "RES-099",
+    "RES-100",
+    "RES-101",
+    "RES-102",
+    "RES-103",
+    "RES-104",
+    "RES-105",
+    "RES-106",
+    "RES-107",
+    "RES-108",
+    "RES-109",
+    "RES-110",
+    "RES-111",
+    "RES-112",
+    "RES-113",
+    "RES-114",
+    "RES-115",
+    "RES-116",
+    "RES-117",
+    "RES-118",
+    "RES-119",
+    "RES-120",
+    "RES-121",
+    "RES-122",
+    "RES-123",
+    "RES-124",
+    "RES-125",
+    "RES-126",
+    "RES-127",
+    "RES-128",
+    "RES-129",
+    "RES-130",
+    "RES-131",
+    "RES-132",
+    "RES-133",
+    "RES-134",
+    "RES-135",
+    "RES-136",
+    "RES-137",
+    "RES-138",
+    "RES-139",
+    "RES-140",
+    "RES-141",
+    "RES-142",
+    "RES-143",
+    "RES-144",
+    "RES-145",
+    "RES-146",
+    "RES-147",
+    "RES-148",
+    "RES-149",
+    "RES-150",
+    "RES-151",
+    "RES-152",
+    "RES-153",
+    "RES-154",
+    "RES-155",
+    "RES-156",
+    "RES-157",
+    "RES-158",
+    "RES-159",
+    "RES-160",
+    "RES-161",
+    "RES-162",
+    "RES-163",
+    "RES-164",
+    "RES-165",
+    "RES-166",
+    "RES-167",
+    "RES-168",
+    "RES-169",
+    "RES-170",
+    "RES-171",
+    "RES-172",
+    "RES-173",
+    "RES-174",
+    "RES-175",
+    "RES-176",
+    "RES-177",
+    "RES-178",
+    "RES-179",
+    "RES-180",
+    "RES-181",
+    "RES-182",
+    "RES-183",
+    "RES-184",
+    "RES-185",
+    "RES-186",
+    "RES-187",
+    "RES-188",
+    "RES-189",
+    "RES-190",
+    "RES-191",
+    "RES-192",
+    "RES-193",
+    "RES-194",
+    "RES-195",
+    "RES-196",
+    "RES-197",
+    "RES-198",
+    "RES-199",
+    "RES-200",
+    "RES-201",
+    "RES-202",
+    "RES-203",
+    "RES-204",
+    "RES-205",
+    "RES-206",
+    "RES-207",
+    "RES-208",
+    "RES-209",
+    "RES-210",
+    "RES-211",
+    "RES-212",
+    "RES-213",
+    "RES-214",
+    "RES-215",
+    "RES-216",
+    "RES-217",
+    "RES-218",
+    "RES-219",
+    "RES-220",
+    "RES-221",
+    "RES-222",
+    "RES-223",
+    "RES-224",
+    "RES-225",
+    "RES-226",
+    "RES-227",
+    "RES-228",
+    "RES-229",
+    "RES-230",
+    "RES-231",
+    "RES-232",
+    "RES-233",
+    "RES-234",
+    "RES-235",
+    "RES-236",
+    "RES-237",
+    "RES-238",
+    "RES-239",
+    "RES-240",
+    "RES-241",
+    "RES-242",
+    "RES-243",
+    "RES-244",
+    "RES-245",
+    "RES-246",
+    "RES-247",
+    "RES-248",
+    "RES-249",
+    "RES-250",
+    "RES-251",
+    "RES-252",
+    "RES-253",
+    "RES-254",
+    "RES-255",
+    "RES-256",
+    "RES-257",
+    "RES-258",
+    "RES-259",
+    "RES-260",
+    "RES-261",
+    "RES-262",
+    "RES-263",
+    "RES-264",
+    "RES-265",
+    "RES-266",
+    "RES-267",
+    "RES-268",
+    "RES-269",
+    "RES-270",
+    "RES-271",
+    "RES-272",
+    "RES-273",
+    "RES-274",
+    "RES-275",
+    "RES-276",
+    "RES-277",
+    "RES-278",
+    "RES-279",
+    "RES-280",
+    "RES-281",
+    "RES-282",
+    "RES-283",
+    "RES-284",
+    "RES-285",
+    "RES-286",
+    "RES-287",
+    "RES-288",
+    "RES-289",
+    "RES-290",
+    "RES-291",
+    "RES-292",
+    "RES-293",
+    "RES-294",
+    "RES-295",
+    "RES-296",
+    "RES-297",
+    "RES-298",
+    "RES-299",
+    "RES-300",
+    "RES-301",
+    "RES-302",
+    "RES-303",
+    "RES-304",
+    "RES-305",
+    "RES-306",
+    "RES-307",
+    "RES-308",
+    "RES-309",
+    "RES-310"
+  ],
+  "operation_tests": {
+    "client.token_info": [
+      "GistClientTest::tokenInfoReturnsWholeBody"
+    ],
+    "contacts.list": [
+      "ContactsTest::listRequestsQueryParamsAndReturnsPage"
+    ],
+    "contacts.find": [
+      "ContactsTest::findFetchesByIdAndUnwrapsContact"
+    ],
+    "contacts.find_by": [
+      "ContactsTest::findByEmailEncodesQueryAndUnwrapsContact"
+    ],
+    "contacts.create": [
+      "ContactsTest::createPostsAttributesAndUnwrapsContact"
+    ],
+    "contacts.delete": [
+      "ContactsTest::deleteDeletesByIdAndUnwrapsContact"
+    ],
+    "contacts.delete_by": [
+      "ContactsTest::deleteByEmailSendsNoBodyAndUnwrapsContact"
+    ],
+    "contacts.batch_create": [
+      "ContactsTest::batchCreatePostsContactsArrayAndReturnsWholeBody"
+    ],
+    "contacts.batch_status": [
+      "ContactsTest::batchStatusFetchesWholeBody"
+    ],
+    "contacts.companies": [
+      "ContactsTest::companiesReturnsPageOfRecords"
+    ],
+    "contacts.add_company": [
+      "ContactsTest::addCompanyPostsCompanyIdAndUnwrapsCompany"
+    ],
+    "contacts.remove_company": [
+      "ContactsTest::removeCompanyDeletesLinkAndUnwrapsCompany"
+    ],
+    "conversations.list": [
+      "ConversationsTest::listRequestsQueryParamsAndReturnsList"
+    ],
+    "conversations.search": [
+      "ConversationsTest::searchPostsFilterQueryWithQueryParams"
+    ],
+    "conversations.find": [
+      "ConversationsTest::findFetchesByAndUnwrapsConversation"
+    ],
+    "conversations.create": [
+      "ConversationsTest::createPostsAttributesAndUnwrapsConversation"
+    ],
+    "conversations.update": [
+      "ConversationsTest::updatePatchesAttributesAndUnwrapsConversation"
+    ],
+    "conversations.delete": [
+      "ConversationsTest::deleteDeletesConversationAndUnwrapsEnvelope"
+    ],
+    "conversations.messages": [
+      "ConversationsTest::messagesListsMessagesWithQueryParams"
+    ],
+    "conversations.reply": [
+      "ConversationsTest::replyPostsMessageAndUnwrapsEnvelope"
+    ],
+    "conversations.assign": [
+      "ConversationsTest::assignPatchesAssignEndpoint"
+    ],
+    "conversations.unassign": [
+      "ConversationsTest::unassignForcesNullAssigneeIdWithoutMutatingInput"
+    ],
+    "conversations.prioritize": [
+      "ConversationsTest::prioritizePatchesPriorityEndpoint"
+    ],
+    "conversations.counts": [
+      "ConversationsTest::countsUnwrapsConversationCount"
+    ],
+    "conversations.team_counts": [
+      "ConversationsTest::teamCountsUnwrapsConversationCount"
+    ],
+    "conversations.teammate_counts": [
+      "ConversationsTest::teammateCountsUnwrapsConversationCount"
+    ],
+    "conversations.tag": [
+      "ConversationsTest::tagPostsTagsAndUnwrapsConversation"
+    ],
+    "conversations.untag": [
+      "ConversationsTest::untagDeletesTagsWithJsonBody"
+    ],
+    "events.list": [
+      "EventsTest::listPassesQueryAndReturnsPage"
+    ],
+    "events.track": [
+      "EventsTest::trackPostsAttributesAndUnwrapsEvent"
+    ],
+    "tags.list": [
+      "TagsTest::listRequestsQueryParamsAndReturnsPage"
+    ],
+    "tags.create": [
+      "TagsTest::createPostsNameAndUnwrapsTag"
+    ],
+    "tags.update": [
+      "TagsTest::updatePostsIdAndNameAndUnwrapsTag"
+    ],
+    "tags.tag_contacts": [
+      "TagsTest::tagContactsPostsNameContactsAndOptionalId"
+    ],
+    "tags.untag_contacts": [
+      "TagsTest::untagContactsPostsStringKeysWithUntagTrue"
+    ],
+    "tags.delete": [
+      "TagsTest::deleteDeletesByIdAndUnwrapsTag"
+    ],
+    "subscription_types.list": [
+      "SubscriptionTypesTest::listReturnsSubscriptionTypesPage"
+    ],
+    "subscription_types.find": [
+      "SubscriptionTypesTest::findFetchesByIdAndUnwrapsSubscriptionType"
+    ],
+    "subscription_types.subscribe": [
+      "SubscriptionTypesTest::subscribePostsAttributesWithSubscribedStatusTrueAndReturnsWholeBody"
+    ],
+    "subscription_types.unsubscribe": [
+      "SubscriptionTypesTest::unsubscribePostsAttributesWithSubscribedStatusFalseAndReturnsWholeBody"
+    ],
+    "segments.list": [
+      "SegmentsTest::listPassesListParamsAndReturnsPage"
+    ],
+    "segments.find": [
+      "SegmentsTest::findFetchesWithQueryParamsAndUnwrapsSegment"
+    ],
+    "forms.list": [
+      "FormsTest::listPassesListParamsAndReturnsPage"
+    ],
+    "forms.find": [
+      "FormsTest::findLooksUpByFormIdQueryAndUnwrapsForm"
+    ],
+    "forms.submissions": [
+      "FormsTest::submissionsReturnsPageSupportingNextPage"
+    ],
+    "forms.subscribe": [
+      "FormsTest::subscribePostsAttributesAndReturnsWholeBody"
+    ],
+    "campaigns.list": [
+      "CampaignsTest::listPassesListParamsAndReturnsPage"
+    ],
+    "campaigns.find": [
+      "CampaignsTest::findFetchesByIdAndUnwrapsCampaign"
+    ],
+    "campaigns.subscribe": [
+      "CampaignsTest::subscribePostsAttributesWithCampaignIdAndReturnsWholeBody"
+    ],
+    "campaigns.unsubscribe": [
+      "CampaignsTest::unsubscribePostsAttributesWithIdAndUnsubscribedTrue"
+    ],
+    "teams.list": [
+      "TeamsTest::listUnwrapsTeamsIntoListAndExposesNextPageLink"
+    ],
+    "teams.find": [
+      "TeamsTest::findFetchesByAndUnwrapsTeam"
+    ],
+    "teammates.list": [
+      "TeammatesTest::listUnwrapsTeammatesIntoListWithoutNextPage"
+    ],
+    "teammates.find": [
+      "TeammatesTest::findFetchesByAndUnwrapsTeammate"
+    ],
+    "teammates.find_by": [
+      "TeammatesTest::findByFetchesByEmailAndUnwrapsTeammate"
+    ],
+    "companies.list": [
+      "CompaniesTest::listRequestsQueryParamsAndReturnsPage"
+    ],
+    "companies.find": [
+      "CompaniesTest::findFetchesByIdAndUnwrapsCompanyEnvelope"
+    ],
+    "companies.find_by": [
+      "CompaniesTest::findByExternalIdUnwrapsCompany"
+    ],
+    "companies.create": [
+      "CompaniesTest::createPostsAttributesAndUnwrapsCompanyEnvelope"
+    ],
+    "companies.update": [
+      "CompaniesTest::updatePatchesJsonAttributesAndUnwrapsCompanyEnvelope"
+    ],
+    "companies.delete": [
+      "CompaniesTest::deleteDeletesCompanyByIdAndUnwrapsCompanyEnvelope"
+    ],
+    "companies.contacts": [
+      "CompaniesTest::contactsFetchCompanyContactsWithQueryParamsAsPage"
+    ],
+    "company_properties.list": [
+      "CompanyPropertiesTest::listRequestsPropertiesAndReturnsPage"
+    ],
+    "company_properties.create": [
+      "CompanyPropertiesTest::createPostsAttributesAndUnwrapsCompanyPropertyEnvelope"
+    ],
+    "contact_notes.list": [
+      "NotesTest::contactNotesListRequestsQueryParamsAsPage"
+    ],
+    "contact_notes.find": [
+      "NotesTest::contactNotesFindFetchesNoteAndUnwrapsEnvelope"
+    ],
+    "contact_notes.create": [
+      "NotesTest::contactNotesCreatePostsAttributesAndUnwrapsNoteEnvelope"
+    ],
+    "contact_notes.update": [
+      "NotesTest::contactNotesUpdatePatchesAttributesAndUnwrapsNoteEnvelope"
+    ],
+    "contact_notes.delete": [
+      "NotesTest::contactNotesDeleteDeletesNoteAndUnwrapsEnvelope"
+    ],
+    "company_notes.list": [
+      "NotesTest::companyNotesListRequestsQueryParamsAsPage"
+    ],
+    "company_notes.find": [
+      "NotesTest::companyNotesFindWorksUnderCompanyPath"
+    ],
+    "company_notes.create": [
+      "NotesTest::companyNotesCreatePostsAttributesAndUnwrapsNoteEnvelope"
+    ],
+    "company_notes.update": [
+      "NotesTest::companyNotesUpdateWorksUnderCompanyPath"
+    ],
+    "company_notes.delete": [
+      "NotesTest::companyNotesDeleteWorksUnderCompanyPath"
+    ],
+    "pipelines.list": [
+      "PipelinesTest::listRequestsPipelinesAndReturnsPage"
+    ],
+    "pipelines.find": [
+      "PipelinesTest::findFetchesPipelineByIdAndUnwrapsEnvelope"
+    ],
+    "pipelines.create": [
+      "PipelinesTest::createPostsAttributesAndUnwrapsPipelineEnvelope"
+    ],
+    "pipelines.update": [
+      "PipelinesTest::updatePatchesAttributesAndUnwrapsPipelineEnvelope"
+    ],
+    "pipelines.delete": [
+      "PipelinesTest::deleteDeletesPipelineByIdAndUnwrapsEnvelope"
+    ],
+    "stages.list": [
+      "StagesTest::listRequestsPipelineStagesAndReturnsPage"
+    ],
+    "stages.find": [
+      "StagesTest::findFetchesStageByIdAndUnwrapsEnvelope"
+    ],
+    "stages.create": [
+      "StagesTest::createPostsAttributesUnderPipelineAndUnwrapsStageEnvelope"
+    ],
+    "stages.update": [
+      "StagesTest::updatePatchesAttributesAndUnwrapsStageEnvelope"
+    ],
+    "stages.delete": [
+      "StagesTest::deleteDeletesStageByIdAndUnwrapsEnvelope"
+    ],
+    "deals.list": [
+      "DealsTest::listRequestsFilterParamsAndReturnsPage"
+    ],
+    "deals.find": [
+      "DealsTest::findFetchesDealByIdAndUnwrapsEnvelope"
+    ],
+    "deals.find_by": [
+      "DealsTest::findByExternalIdFetchesAndUnwrapsDeal"
+    ],
+    "deals.create": [
+      "DealsTest::createPostsAttributesAndUnwrapsDealEnvelope"
+    ],
+    "deals.update": [
+      "DealsTest::updatePatchesAttributesAndUnwrapsDealEnvelope"
+    ],
+    "deals.delete": [
+      "DealsTest::deleteDeletesDealByIdAndUnwrapsEnvelope"
+    ],
+    "articles.list": [
+      "ArticlesTest::listRequestsQueryParamsAndFollowsPageNextLink"
+    ],
+    "articles.find": [
+      "ArticlesTest::findFetchesArticleBySlugIdAndUnwrapsEnvelope"
+    ],
+    "articles.create": [
+      "ArticlesTest::createPostsKeywordAttributesAndUnwrapsArticleEnvelope"
+    ],
+    "articles.update": [
+      "ArticlesTest::updatePatchesKeywordAttributesAndUnwrapsArticleEnvelope"
+    ],
+    "articles.delete": [
+      "ArticlesTest::deleteArticleReturnsWholeBody"
+    ],
+    "articles.search": [
+      "ArticlesTest::searchWithSearchTextReturnsList"
+    ],
+    "articles.settings": [
+      "ArticlesTest::settingsFetchesAndUnwrapsKnowledgebaseSetting"
+    ],
+    "collections.list": [
+      "CollectionsTest::listRequestsQueryParamsAndReturnsList"
+    ],
+    "collections.find": [
+      "CollectionsTest::findFetchesCollectionBySlugIdAndUnwrapsEnvelope"
+    ],
+    "collections.create": [
+      "CollectionsTest::createPostsKeywordAttributesAndUnwrapsCollectionEnvelope"
+    ],
+    "collections.update": [
+      "CollectionsTest::updatePatchesKeywordAttributesAndUnwrapsCollectionEnvelope"
+    ],
+    "collections.delete": [
+      "CollectionsTest::deleteCollectionReturnsWholeBody"
+    ],
+    "assets.upload": [
+      "AssetsTest::uploadPathStringUsesBasenameAsFilename"
+    ],
+    "news_centers.list": [
+      "NewsCentersTest::listRequestsNewsCentersAndReturnsList"
+    ],
+    "news_centers.find": [
+      "NewsCentersTest::findFetchesNewsCenterAndUnwrapsEnvelope"
+    ],
+    "news_items.list": [
+      "NewsItemsTest::listRequestsItemsForNewsCenterWithQueryParams"
+    ],
+    "news_items.find": [
+      "NewsItemsTest::findFetchesNewsItemAndUnwrapsEnvelope"
+    ],
+    "news_items.create": [
+      "NewsItemsTest::createPostsKeywordAttributesAndUnwrapsNewsItemEnvelope"
+    ],
+    "news_items.update": [
+      "NewsItemsTest::updatePatchesKeywordAttributesAndUnwrapsNewsItemEnvelope"
+    ],
+    "news_items.delete": [
+      "NewsItemsTest::deleteNewsItemReturnsWholeBody"
+    ],
+    "ecommerce.stores.list": [
+      "EcommerceStoresTest::listRequestsStoresAndReturnsPage"
+    ],
+    "ecommerce.stores.find": [
+      "EcommerceStoresTest::findFetchesStoreAndUnwrapsEnvelope"
+    ],
+    "ecommerce.stores.create": [
+      "EcommerceStoresTest::createPostsAttributesAndUnwrapsEnvelope"
+    ],
+    "ecommerce.stores.update": [
+      "EcommerceStoresTest::updatePatchesAttributesAndUnwrapsEnvelope"
+    ],
+    "ecommerce.customers.find": [
+      "EcommerceCustomersTest::findFetchesCustomerAndUnwrapsEnvelope"
+    ],
+    "ecommerce.customers.create": [
+      "EcommerceCustomersTest::createPostsAttributesAndUnwrapsEnvelope"
+    ],
+    "ecommerce.customers.update": [
+      "EcommerceCustomersTest::updatePatchesAttributesAndUnwrapsEnvelope"
+    ],
+    "ecommerce.orders.create": [
+      "EcommerceOrdersTest::createPostsAttributesAndUnwrapsEnvelope"
+    ],
+    "ecommerce.orders.update": [
+      "EcommerceOrdersTest::updatePatchesAttributesAndUnwrapsEnvelope"
+    ],
+    "ecommerce.products.find": [
+      "EcommerceProductsTest::findFetchesProductAndUnwrapsEnvelope"
+    ],
+    "ecommerce.products.create": [
+      "EcommerceProductsTest::createPostsAttributesAndUnwrapsEnvelope"
+    ],
+    "ecommerce.products.update": [
+      "EcommerceProductsTest::updatePatchesAttributesAndUnwrapsEnvelope"
+    ],
+    "ecommerce.variants.find": [
+      "EcommerceVariantsTest::findFetchesVariantAndUnwrapsEnvelope"
+    ],
+    "ecommerce.variants.create": [
+      "EcommerceVariantsTest::createPostsAttributesAndUnwrapsEnvelope"
+    ],
+    "ecommerce.variants.update": [
+      "EcommerceVariantsTest::updatePatchesAttributesAndUnwrapsEnvelope"
+    ],
+    "ecommerce.categories.find": [
+      "EcommerceCategoriesTest::findFetchesCategoryAndUnwrapsEnvelope"
+    ],
+    "ecommerce.categories.create": [
+      "EcommerceCategoriesTest::createPostsAttributesAndUnwrapsEnvelope"
+    ],
+    "ecommerce.categories.update": [
+      "EcommerceCategoriesTest::updatePatchesAttributesAndUnwrapsEnvelope"
+    ],
+    "ecommerce.carts.create": [
+      "EcommerceCartsTest::createPostsAttributesAndUnwrapsEnvelope"
+    ],
+    "ecommerce.carts.delete": [
+      "EcommerceCartsTest::deleteDeletesCustomerCartWithBodylessRequest"
+    ]
+  }
+}

@@ -1,0 +1,177 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+MVN_BIN="${MVN:-mvn}"
+if [[ -n "${JAVA_HOME:-}" && -x "$JAVA_HOME/bin/java" ]]; then
+  JAVA_BIN="$JAVA_HOME/bin/java"
+  JAR_BIN="$JAVA_HOME/bin/jar"
+else
+  JAVA_BIN="$(command -v java || true)"
+  JAR_BIN="$(command -v jar || true)"
+fi
+if [[ -z "$JAVA_BIN" || -z "$JAR_BIN" ]]; then
+  echo "VERIFY-CONSUMER FAILED: java and jar are required (set JAVA_HOME or PATH)" >&2
+  exit 1
+fi
+if ! command -v "$MVN_BIN" >/dev/null 2>&1; then
+  echo "VERIFY-CONSUMER FAILED: Maven not found (set MVN or PATH)" >&2
+  exit 1
+fi
+if ! command -v unzip >/dev/null 2>&1; then
+  echo "VERIFY-CONSUMER FAILED: unzip is required" >&2
+  exit 1
+fi
+
+fail() {
+  echo "VERIFY-CONSUMER FAILED: $*" >&2
+  exit 1
+}
+
+TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gist-api-consumer.XXXXXX")"
+trap 'rm -rf "$TMP_DIR"' EXIT
+M2="$TMP_DIR/m2"
+
+echo "==> Installing com.getgist:gist-api into isolated local repository"
+"$MVN_BIN" -B -ntp -Dmaven.repo.local="$M2" clean install
+
+versions=("$M2"/com/getgist/gist-api/*/)
+[[ ${#versions[@]} -eq 1 && -d "${versions[0]}" ]] || fail "expected one installed SDK version"
+ARTIFACT_DIR="${versions[0]%/}"
+VERSION="${ARTIFACT_DIR##*/}"
+POM="$ARTIFACT_DIR/gist-api-${VERSION}.pom"
+MAIN_JAR="$ARTIFACT_DIR/gist-api-${VERSION}.jar"
+SOURCES_JAR="$ARTIFACT_DIR/gist-api-${VERSION}-sources.jar"
+JAVADOC_JAR="$ARTIFACT_DIR/gist-api-${VERSION}-javadoc.jar"
+
+for artifact in "$POM" "$MAIN_JAR" "$SOURCES_JAR" "$JAVADOC_JAR"; do
+  [[ -s "$artifact" ]] || fail "missing or empty artifact: $artifact"
+done
+
+echo "==> Checking installed POM metadata"
+require_pom_text() {
+  grep -Fq -- "$1" "$POM" || fail "installed POM is missing: $1"
+}
+require_pom_text "<groupId>com.getgist</groupId>"
+require_pom_text "<artifactId>gist-api</artifactId>"
+require_pom_text "<version>${VERSION}</version>"
+require_pom_text "<packaging>jar</packaging>"
+require_pom_text "<name>Gist API Java Client</name>"
+require_pom_text "<description>Official Java client for the Gist REST API</description>"
+require_pom_text "<url>https://github.com/gistplatform/gist-api-java</url>"
+require_pom_text "<licenses>"
+require_pom_text "<name>MIT License</name>"
+require_pom_text "<url>https://opensource.org/licenses/MIT</url>"
+require_pom_text "<developers>"
+require_pom_text "<name>Gist</name>"
+require_pom_text "<email>support@getgist.com</email>"
+require_pom_text "<scm>"
+require_pom_text "<connection>scm:git:https://github.com/gistplatform/gist-api-java.git</connection>"
+require_pom_text "<developerConnection>scm:git:ssh://git@github.com/gistplatform/gist-api-java.git</developerConnection>"
+require_pom_text "<url>https://github.com/gistplatform/gist-api-java</url>"
+
+jar_entries() {
+  "$JAR_BIN" tf "$1" | sed '/\/$/d' | sort
+}
+
+echo "==> Checking main JAR contents"
+jar_entries "$MAIN_JAR" >"$TMP_DIR/main-entries.txt"
+for required in \
+  META-INF/MANIFEST.MF \
+  META-INF/LICENSE \
+  com/getgist/api/GistClient.class \
+  com/getgist/api/Contacts.class \
+  com/getgist/api/Page.class \
+  com/getgist/api/Version.class \
+  com/getgist/api/version.properties; do
+  grep -Fxq "$required" "$TMP_DIR/main-entries.txt" ||
+    fail "main JAR is missing required entry: $required"
+done
+
+unexpected="$(grep -Ev '^(META-INF/|com/getgist/api/)' "$TMP_DIR/main-entries.txt" || true)"
+[[ -z "$unexpected" ]] || fail "main JAR contains unexpected entries: $unexpected"
+
+bad_api="$(grep -E '^com/getgist/api/' "$TMP_DIR/main-entries.txt" |
+  grep -Ev '(\.class|/version\.properties)$' || true)"
+[[ -z "$bad_api" ]] || fail "main JAR contains non-class API entries: $bad_api"
+
+forbidden_classes="$(grep -E '(^|/)([^/]*Test|TestSupport|ExecutedCaseTracker|ParityChecker|SmokeRunner|LocalHttpFixture|ScriptedHttpFixture)(\$[^/]*)?\.class$' \
+  "$TMP_DIR/main-entries.txt" || true)"
+[[ -z "$forbidden_classes" ]] || fail "main JAR contains test or fixture classes: $forbidden_classes"
+
+mkdir -p "$TMP_DIR/jar-main"
+(cd "$TMP_DIR/jar-main" && "$JAR_BIN" xf "$MAIN_JAR" META-INF/LICENSE)
+cmp -s "$ROOT/LICENSE" "$TMP_DIR/jar-main/META-INF/LICENSE" ||
+  fail "main JAR META-INF/LICENSE differs from repository LICENSE"
+
+for doc in README.md CHANGELOG.md; do
+  if [[ -f "$ROOT/$doc" ]]; then
+    [[ -s "$ROOT/$doc" ]] || fail "repository $doc is empty"
+    grep -Fxq "META-INF/$doc" "$TMP_DIR/main-entries.txt" ||
+      fail "main JAR is missing META-INF/$doc for repository $doc"
+    mkdir -p "$TMP_DIR/jar-$doc"
+    (cd "$TMP_DIR/jar-$doc" && "$JAR_BIN" xf "$MAIN_JAR" "META-INF/$doc")
+    cmp -s "$ROOT/$doc" "$TMP_DIR/jar-$doc/META-INF/$doc" ||
+      fail "main JAR META-INF/$doc differs from repository $doc"
+  else
+    echo "    note: repository $doc is not present in this checkout; JAR check for it skipped"
+  fi
+done
+
+unzip -p "$MAIN_JAR" com/getgist/api/version.properties > "$TMP_DIR/version.properties"
+grep -Fxq "version=$VERSION" "$TMP_DIR/version.properties" ||
+  fail "packaged SDK version does not match the installed artifact"
+
+echo "==> Checking sources JAR contents"
+jar_entries "$SOURCES_JAR" >"$TMP_DIR/sources-entries.txt"
+for required in \
+  com/getgist/api/GistClient.java \
+  com/getgist/api/Contacts.java \
+  com/getgist/api/Page.java; do
+  grep -Fxq "$required" "$TMP_DIR/sources-entries.txt" ||
+    fail "sources JAR is missing required entry: $required"
+done
+unexpected="$(grep -Ev '^(META-INF/|com/getgist/api/)' "$TMP_DIR/sources-entries.txt" || true)"
+[[ -z "$unexpected" ]] || fail "sources JAR contains unexpected entries: $unexpected"
+bad_sources="$(grep -E '^com/getgist/api/' "$TMP_DIR/sources-entries.txt" |
+  grep -Ev '(\.java|/version\.properties)$' || true)"
+[[ -z "$bad_sources" ]] || fail "sources JAR contains non-source API entries: $bad_sources"
+forbidden_sources="$(grep -E '(^|/)([^/]*Test|TestSupport|ExecutedCaseTracker|ParityChecker|SmokeRunner|LocalHttpFixture|ScriptedHttpFixture)\.java$|(^|/)(scripts|test)/' \
+  "$TMP_DIR/sources-entries.txt" || true)"
+[[ -z "$forbidden_sources" ]] || fail "sources JAR contains tests, fixtures or scripts: $forbidden_sources"
+
+echo "==> Checking Javadoc JAR contents"
+jar_entries "$JAVADOC_JAR" >"$TMP_DIR/javadoc-entries.txt"
+for required in \
+  index.html \
+  com/getgist/api/GistClient.html \
+  com/getgist/api/Contacts.html \
+  com/getgist/api/Page.html; do
+  grep -Fxq "$required" "$TMP_DIR/javadoc-entries.txt" ||
+    fail "Javadoc JAR is missing required entry: $required"
+done
+if grep -Eq '(^|/)([^/]*Test|TestSupport|ExecutedCaseTracker|ParityChecker|SmokeRunner|LocalHttpFixture|ScriptedHttpFixture)[^/]*\.html$' \
+  "$TMP_DIR/javadoc-entries.txt"; then
+  fail "Javadoc JAR contains test or fixture documentation"
+fi
+if grep -Eq '\.(java|class)$' "$TMP_DIR/javadoc-entries.txt"; then
+  fail "Javadoc JAR contains source or class files"
+fi
+
+echo "==> Compiling and running the clean Java 11 consumer against loopback"
+CONSUMER_DIR="$TMP_DIR/consumer"
+mkdir -p "$CONSUMER_DIR"
+cp -R "$ROOT/scripts/consumer/." "$CONSUMER_DIR/"
+dependency_count="$(grep -c '<dependency>' "$CONSUMER_DIR/pom.xml")"
+[[ "$dependency_count" -eq 1 ]] ||
+  fail "consumer fixture must declare exactly one dependency (found $dependency_count)"
+if ! grep -Fq '<artifactId>gist-api</artifactId>' "$CONSUMER_DIR/pom.xml" ||
+  ! grep -Fq '<groupId>com.getgist</groupId>' "$CONSUMER_DIR/pom.xml" ||
+  ! grep -Fq '<version>${gist.version}</version>' "$CONSUMER_DIR/pom.xml"; then
+  fail "consumer fixture must depend on com.getgist:gist-api:${VERSION}"
+fi
+"$MVN_BIN" -B -ntp -Dmaven.repo.local="$M2" -Dgist.version="$VERSION" -f "$CONSUMER_DIR/pom.xml" clean compile exec:java
+
+echo "VERIFY-CONSUMER OK: isolated install, POM and JAR checks, clean Java 11 consumer"
