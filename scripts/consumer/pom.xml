@@ -18,7 +18,7 @@
     <dependency>
       <groupId>com.getgist</groupId>
       <artifactId>gist-api</artifactId>
-      <version>1.0.0</version>
+      <version>${gist.version}</version>
     </dependency>
   </dependencies>
 

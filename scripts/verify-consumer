@@ -34,14 +34,17 @@ TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/gist-api-consumer.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
 M2="$TMP_DIR/m2"
 
-echo "==> Installing com.getgist:gist-api:1.0.0 into isolated local repository"
+echo "==> Installing com.getgist:gist-api into isolated local repository"
 "$MVN_BIN" -B -ntp -Dmaven.repo.local="$M2" clean install
 
-ARTIFACT_DIR="$M2/com/getgist/gist-api/1.0.0"
-POM="$ARTIFACT_DIR/gist-api-1.0.0.pom"
-MAIN_JAR="$ARTIFACT_DIR/gist-api-1.0.0.jar"
-SOURCES_JAR="$ARTIFACT_DIR/gist-api-1.0.0-sources.jar"
-JAVADOC_JAR="$ARTIFACT_DIR/gist-api-1.0.0-javadoc.jar"
+versions=("$M2"/com/getgist/gist-api/*/)
+[[ ${#versions[@]} -eq 1 && -d "${versions[0]}" ]] || fail "expected one installed SDK version"
+ARTIFACT_DIR="${versions[0]%/}"
+VERSION="${ARTIFACT_DIR##*/}"
+POM="$ARTIFACT_DIR/gist-api-${VERSION}.pom"
+MAIN_JAR="$ARTIFACT_DIR/gist-api-${VERSION}.jar"
+SOURCES_JAR="$ARTIFACT_DIR/gist-api-${VERSION}-sources.jar"
+JAVADOC_JAR="$ARTIFACT_DIR/gist-api-${VERSION}-javadoc.jar"
 
 for artifact in "$POM" "$MAIN_JAR" "$SOURCES_JAR" "$JAVADOC_JAR"; do
   [[ -s "$artifact" ]] || fail "missing or empty artifact: $artifact"
@@ -53,7 +56,7 @@ require_pom_text() {
 }
 require_pom_text "<groupId>com.getgist</groupId>"
 require_pom_text "<artifactId>gist-api</artifactId>"
-require_pom_text "<version>1.0.0</version>"
+require_pom_text "<version>${VERSION}</version>"
 require_pom_text "<packaging>jar</packaging>"
 require_pom_text "<name>Gist API Java Client</name>"
 require_pom_text "<description>Official Java client for the Gist REST API</description>"
@@ -162,9 +165,9 @@ dependency_count="$(grep -c '<dependency>' "$CONSUMER_DIR/pom.xml")"
   fail "consumer fixture must declare exactly one dependency (found $dependency_count)"
 if ! grep -Fq '<artifactId>gist-api</artifactId>' "$CONSUMER_DIR/pom.xml" ||
   ! grep -Fq '<groupId>com.getgist</groupId>' "$CONSUMER_DIR/pom.xml" ||
-  ! grep -Fq '<version>1.0.0</version>' "$CONSUMER_DIR/pom.xml"; then
-  fail "consumer fixture must depend on com.getgist:gist-api:1.0.0"
+  ! grep -Fq '<version>${gist.version}</version>' "$CONSUMER_DIR/pom.xml"; then
+  fail "consumer fixture must depend on com.getgist:gist-api:${VERSION}"
 fi
-"$MVN_BIN" -B -ntp -Dmaven.repo.local="$M2" -f "$CONSUMER_DIR/pom.xml" clean compile exec:java
+"$MVN_BIN" -B -ntp -Dmaven.repo.local="$M2" -Dgist.version="$VERSION" -f "$CONSUMER_DIR/pom.xml" clean compile exec:java
 
 echo "VERIFY-CONSUMER OK: isolated install, POM and JAR checks, clean Java 11 consumer"

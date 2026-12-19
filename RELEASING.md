@@ -58,7 +58,7 @@ The main JAR contains only `com/getgist/api` classes and the version resource pl
    Release notes...
    ```
 
-   `src/main/resources/com/getgist/api/version.properties` stays `version=${project.version}` so the built `User-Agent` derives the SDK version from the POM. Keep `README.md` and `LICENSE` present and non-empty. Merge the release commit to `main` and require green CI on Java 11, 17, 21, and 25 plus the clean consumer job.
+   `src/main/resources/com/getgist/api/version.properties` stays `version=${project.version}` so the built `User-Agent` derives the SDK version from the POM. Update the version in the README examples and the User-Agent expectations in GistClientTest and TransportRequestTest. Keep `LICENSE` present and non-empty. Merge the release commit to `main` and require green CI on Java 11, 17, 21, and 25 plus the clean consumer job.
 
 2. Confirm the tag would match the guard locally:
 
@@ -71,8 +71,8 @@ The main JAR contains only `com/getgist/api` classes and the version resource pl
 3. After explicit owner authorization, create and push the exact tag on the `main` commit:
 
    ```bash
-   git tag v<version>
-   git push origin v<version>
+   git tag "v${version}"
+   git push origin "refs/tags/v${version}"
    ```
 
 4. The `Release` workflow runs on `v*` tags:
