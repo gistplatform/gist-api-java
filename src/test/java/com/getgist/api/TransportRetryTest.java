@@ -135,6 +135,28 @@ class TransportRetryTest {
     }
   }
 
+  @Test
+  void exhaustedRateLimitUsesCappedDelaysAndFinalResponseMetadata() throws Exception {
+    for (boolean async : new boolean[] {false, true}) {
+      ScriptedHttpFixture.Step limited = ScriptedHttpFixture.respond(429, "{}");
+      ScriptedHttpFixture.Step last = ScriptedHttpFixture.respond(429, "{}", java.util.Map.of(
+          "X-RateLimit-Limit", "37", "X-RateLimit-Reset", String.valueOf(FIXED_EPOCH + 90)));
+      TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+      try (ScriptedHttpFixture fixture = new ScriptedHttpFixture(
+               limited, limited, limited, limited, limited, last);
+           Transport transport = TestSupport.transport(
+               TestSupport.config(fixture.baseUrl(), 5), pause)) {
+        RateLimitError error = assertInstanceOf(RateLimitError.class,
+            callFailure(transport, Request.get("/limited").build(), async));
+        assertEquals(37L, error.getLimit());
+        assertEquals(Instant.ofEpochSecond(FIXED_EPOCH + 90), error.getResetAt());
+        assertEquals(6, fixture.requests().size());
+        assertEquals(List.of(Duration.ofSeconds(1), Duration.ofSeconds(2),
+            Duration.ofSeconds(4), Duration.ofSeconds(8), Duration.ofSeconds(10)), pause.delays);
+      }
+    }
+  }
+
   @Tag("CORE-111")
   @Tag("CORE-109")
   @Tag("CORE-108")
