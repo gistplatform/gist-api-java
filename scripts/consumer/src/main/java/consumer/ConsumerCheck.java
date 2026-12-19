@@ -1,0 +1,119 @@
+package consumer;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.getgist.api.GistClient;
+import com.getgist.api.Page;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** Clean Java 11 consumer exercising sync/async calls and lazy pagination over loopback. */
+public final class ConsumerCheck {
+  private ConsumerCheck() {
+  }
+
+  public static void main(String[] args) throws Exception {
+    AtomicInteger contactGets = new AtomicInteger();
+    AtomicInteger pageOneGets = new AtomicInteger();
+    AtomicInteger pageTwoGets = new AtomicInteger();
+
+    HttpServer server = HttpServer.create(
+        new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    server.createContext("/contacts/123", exchange -> {
+      contactGets.incrementAndGet();
+      respond(exchange, 200,
+          "{\"contact\":{\"id\":123,\"email\":\"loopback@example.com\"}}");
+    });
+    server.createContext("/contacts", exchange -> {
+      String query = exchange.getRequestURI().getRawQuery();
+      if (query == null || query.isEmpty()) {
+        pageOneGets.incrementAndGet();
+        respond(exchange, 200,
+            "{\"contacts\":[{\"id\":1},{\"id\":2}],\"pages\":{\"next\":\"/contacts?page=2\"}}");
+      } else if ("page=2".equals(query)) {
+        pageTwoGets.incrementAndGet();
+        respond(exchange, 200,
+            "{\"contacts\":[{\"id\":3}],\"pages\":{}}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected query\"]}");
+      }
+    });
+    server.start();
+    try {
+      String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+      try (GistClient client = GistClient.builder()
+          .accessToken("consumer-token")
+          .baseUrl(baseUrl)
+          .openTimeout(Duration.ofSeconds(5))
+          .readTimeout(Duration.ofSeconds(5))
+          .maxRetries(0)
+          .build()) {
+        requireContactId(client.contacts().find(123), "find");
+        requireContactId(
+            client.contacts().findAsync(123).get(5, TimeUnit.SECONDS), "findAsync");
+        check(contactGets.get() == 2,
+            "expected two GET /contacts/123 requests, got " + contactGets.get());
+
+        Page first = client.contacts().list();
+        List<Integer> ordinaryIds = new ArrayList<>();
+        for (JsonNode record : first) {
+          ordinaryIds.add(record.get("id").asInt());
+        }
+        check(ordinaryIds.equals(Arrays.asList(1, 2)),
+            "ordinary page iteration returned " + ordinaryIds);
+        check(pageOneGets.get() == 1,
+            "expected one GET /contacts request, got " + pageOneGets.get());
+        check(pageTwoGets.get() == 0,
+            "ordinary iteration fetched page two " + pageTwoGets.get() + " times");
+
+        List<Integer> lazyIds = new ArrayList<>();
+        for (JsonNode record : first.autoPagingIterable()) {
+          lazyIds.add(record.get("id").asInt());
+        }
+        check(lazyIds.equals(Arrays.asList(1, 2, 3)),
+            "lazy traversal returned " + lazyIds);
+        check(pageTwoGets.get() == 1,
+            "lazy traversal fetched page two " + pageTwoGets.get() + " times, expected once");
+      }
+      System.out.println("CONSUMER CHECK OK: id=123 sync/async, lazy page two fetched once, java="
+          + System.getProperty("java.version"));
+    } finally {
+      server.stop(0);
+    }
+  }
+
+  private static void requireContactId(JsonNode contact, String label) {
+    if (contact == null || !contact.isObject()) {
+      throw new AssertionError(label + " did not return a JSON object: " + contact);
+    }
+    JsonNode id = contact.get("id");
+    if (id == null || !id.isNumber() || id.asInt() != 123) {
+      throw new AssertionError(label + " did not expose numeric id 123 directly: " + contact);
+    }
+  }
+
+  private static void check(boolean condition, String message) {
+    if (!condition) {
+      throw new AssertionError(message);
+    }
+  }
+
+  private static void respond(HttpExchange exchange, int status, String body) throws IOException {
+    byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+    exchange.getResponseHeaders().add("Content-Type", "application/json");
+    exchange.sendResponseHeaders(status, bytes.length);
+    try (OutputStream output = exchange.getResponseBody()) {
+      output.write(bytes);
+    }
+  }
+}
