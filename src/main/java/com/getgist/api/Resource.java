@@ -56,7 +56,7 @@ public abstract class Resource {
     if (value == null || (value instanceof String && !TextScrubber.isUsableString((String) value))) {
       throw new IllegalArgumentException(name + " must not be blank");
     }
-    if (value instanceof String) {
+    if (value instanceof String && value.equals(TextScrubber.scrub((String) value))) {
       return value;
     }
     if (allowInteger) {

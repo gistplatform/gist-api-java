@@ -70,7 +70,7 @@ final class HttpEncoding {
       if (TextScrubber.isUsableString(text) == false) {
         throw new IllegalArgumentException(name + " is required");
       }
-      if (".".equals(text) || "..".equals(text)) {
+      if (".".equals(text) || "..".equals(text) || !text.equals(TextScrubber.scrub(text))) {
         throw new IllegalArgumentException(name + " is invalid");
       }
       return value;

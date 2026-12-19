@@ -104,7 +104,7 @@ class ContactsTest {
   @Test
   void lookupCannotExpandToZeroOrMultipleIdentifiers() throws Exception {
     for (Object value : java.util.List.of(java.util.List.of(), new String[0],
-        java.util.List.of("a", "b"), true, new StringBuilder(" "))) {
+        java.util.List.of("a", "b"), true, new StringBuilder(" "), "\uD800")) {
       Map<String, Object> lookup = TestSupport.map("email", value);
       assertInvalid(() -> defaultClient.contacts().deleteBy(lookup),
           () -> defaultClient.contacts().deleteByAsync(lookup), "email is invalid");

@@ -1060,52 +1060,53 @@ class ConversationsTest {
   }
 
   @Test
-  void everyIdOperationRejectsDotIdsBeforeIoInBothModes() throws Exception {
+  void everyIdOperationRejectsInvalidIdsBeforeIoInBothModes() throws Exception {
     for (boolean async : new boolean[] {false, true}) {
       server.resetAll();
       try (GistClient client = client()) {
-        for (String bad : new String[] {".", ".."}) {
+        for (String bad : new String[] {null, "", "  ", ".", "..", "\uD800", "a\uDC00"}) {
+          String message = bad == null || bad.isBlank() ? "id is required" : "id is invalid";
           Map<String, Object> attrs = TestSupport.map("x", 1);
           assertInvalidId(async,
               () -> async ? (Object) client.conversations().findAsync(bad)
                   : client.conversations().find(bad),
-              "id is invalid");
+              message);
           assertInvalidId(async,
               () -> async ? (Object) client.conversations().updateAsync(bad, attrs)
                   : client.conversations().update(bad, attrs),
-              "id is invalid");
+              message);
           assertInvalidId(async,
               () -> async ? (Object) client.conversations().deleteAsync(bad)
                   : client.conversations().delete(bad),
-              "id is invalid");
+              message);
           assertInvalidId(async,
               () -> async ? (Object) client.conversations().messagesAsync(bad)
                   : client.conversations().messages(bad),
-              "id is invalid");
+              message);
           assertInvalidId(async,
               () -> async ? (Object) client.conversations().replyAsync(bad, attrs)
                   : client.conversations().reply(bad, attrs),
-              "id is invalid");
+              message);
           assertInvalidId(async,
               () -> async ? (Object) client.conversations().assignAsync(bad, attrs)
                   : client.conversations().assign(bad, attrs),
-              "id is invalid");
+              message);
           assertInvalidId(async,
               () -> async ? (Object) client.conversations().unassignAsync(bad, attrs)
                   : client.conversations().unassign(bad, attrs),
-              "id is invalid");
+              message);
           assertInvalidId(async,
               () -> async ? (Object) client.conversations().prioritizeAsync(bad, attrs)
                   : client.conversations().prioritize(bad, attrs),
-              "id is invalid");
+              message);
           assertInvalidId(async,
               () -> async ? (Object) client.conversations().tagAsync(bad, attrs)
                   : client.conversations().tag(bad, attrs),
-              "id is invalid");
+              message);
           assertInvalidId(async,
               () -> async ? (Object) client.conversations().untagAsync(bad, attrs)
                   : client.conversations().untag(bad, attrs),
-              "id is invalid");
+              message);
         }
       }
       assertNoRequests();

@@ -106,6 +106,27 @@ class ConversationsSearchTest {
   }
 
   @Test
+  void singleMapArgumentSendsQueryOptionsWithEmptyFilter() throws Exception {
+    server.stubFor(post(urlEqualTo("/conversations/search?per_page=5"))
+        .willReturn(aResponse().withStatus(200)
+            .withBody("{\"conversations\":[{\"id\":1}],\"pages\":{}}")));
+    try (GistClient client = client(server.baseUrl(), 0, new TestSupport.RecordingPause())) {
+      for (boolean async : new boolean[] {false, true}) {
+        Page page = async
+            ? client.conversations().searchAsync(Map.of("per_page", 5)).get(5, TimeUnit.SECONDS)
+            : client.conversations().search(Map.of("per_page", 5));
+        assertEquals(1, page.size());
+        assertEquals(1, page.get(0).get("id").asInt());
+        assertFalse(page.hasNextPage());
+      }
+    }
+    server.verify(2, postRequestedFor(urlEqualTo("/conversations/search?per_page=5"))
+        .withRequestBody(equalTo("{\"filter_query\":[]}"))
+        .withHeader("Content-Type", equalTo("application/json")));
+    server.verify(0, getRequestedFor(urlMatching(".*")));
+  }
+
+  @Test
   void searchPostsFilterQueryAndQueryParamsForSyncAndAsync() throws Exception {
     List<Map<String, Object>> filter = new ArrayList<>();
     filter.add(filterBlock());
