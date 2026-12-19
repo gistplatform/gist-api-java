@@ -8,7 +8,7 @@ Releases publish `com.getgist:gist-api` to Maven Central through the Central Por
 - Central Portal namespace ownership for `com.getgist` is verified.
 - A Central Portal user token exists (generate it at <https://central.sonatype.com/usertoken>).
 - A release GPG key exists, its public key is distributed to a Central keyserver (`keyserver.ubuntu.com`, `keys.openpgp.org`, or `pgp.mit.edu`), the private key is ASCII-armored, and the primary key is the signing key. The key has not expired.
-- A protected GitHub Actions environment named `release` exists. Restrict deployments to `v*` tags. Configure owner approval through environment reviewers or a tag ruleset that restricts release tag creation to the owner. Add these environment secrets:
+- A protected GitHub Actions environment named `release` exists. Restrict deployments to `v*` tags. Before adding any secrets, require the owner as an environment reviewer or enforce an owner-only release tag ruleset. Block release until one of these controls is verified. Add these environment secrets:
 
 | Secret | Value |
 | --- | --- |
@@ -80,7 +80,7 @@ The main JAR contains only `com/getgist/api` classes and the version resource pl
    - `guard`: requires the tag commit to be on `main`; parses `pom.xml` directly and requires coordinates `com.getgist:gist-api`, a stable semantic version, and tag exactly `v<version>`; requires `version.properties` placeholder, non-empty `LICENSE` and `README.md`; requires exactly one `## <version> (YYYY-MM-DD)` section in `CHANGELOG.md` with a valid date and non-empty body; writes the section to the release-notes artifact.
    - `verify`: runs `mvn --batch-mode --no-transfer-progress clean verify` on Java 11, 17, 21, and 25. Tests, parity and packaging must pass on every JDK.
    - `consumer`: runs `scripts/verify-consumer` on Java 11 and 17.
-   - `publish`: requires all previous jobs and uses the protected `release` environment. It imports the GPG key, generates Maven `settings.xml` credentials for server id `central`, then runs `mvn --batch-mode --no-transfer-progress -Prelease -DskipTests deploy`. The `release` profile binds `maven-gpg-plugin` 3.2.8 at `verify` to sign the POM, main JAR, sources JAR and Javadoc JAR, then `central-publishing-maven-plugin` 0.12.0 uploads a checksummed bundle to the Central Portal with `autoPublish=true` and `waitUntil=published` and waits for validation and publication. The commit has already passed the test matrix and both clean consumers. The publish job rebuilds on JDK 17 and skips tests and parity to keep credentials out of test processes.
+   - `publish`: requires all previous jobs and uses the protected `release` environment. It imports the GPG key, generates Maven `settings.xml` credentials for server id `central`, then runs `mvn --batch-mode --no-transfer-progress -Prelease -Dmaven.test.skip=true deploy`. The `release` profile binds `maven-gpg-plugin` 3.2.8 at `verify` to sign the POM, main JAR, sources JAR and Javadoc JAR, then `central-publishing-maven-plugin` 0.12.0 uploads a checksummed bundle to the Central Portal with `autoPublish=true` and `waitUntil=published` and waits for validation and publication. The commit has already passed the test matrix and both clean consumers. The publish job rebuilds on JDK 17 and skips tests and parity to keep credentials out of test processes.
    - `github-release`: after successful publication, creates the GitHub release from the changelog notes.
 
    Ordinary builds and pull requests never trigger deployment; only a `v*` tag reaches the `publish` job.

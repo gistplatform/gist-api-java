@@ -534,6 +534,8 @@ try (InputStream file = Files.newInputStream(Path.of("cover.png"))) {
 
 `upload` accepts a path string, `Path`, `File` or readable `InputStream`; other values raise `IllegalArgumentException` before I/O. Paths are read once in binary mode and closed by the SDK. A caller stream is read once to the end and left open (not closed or rewound). Overloads are `upload(file)`, `upload(file, filename)`, `upload(file, filename, contentType)` and their `Async` forms.
 
+Both upload forms read the file on the calling thread. With `uploadAsync`, the HTTP request runs asynchronously after buffering. File read failures surface as `UncheckedIOException`, through the future for async calls.
+
 The default filename is the path basename or `upload` for a stream; the default content type is `application/octet-stream`. The SDK buffers the payload in memory and sends a single `multipart/form-data` part named `file` with a random `GistAPI-<32 hex>` boundary, exact `Content-Length`, and the correct multipart content type (never JSON). Filenames have CR/LF removed and `"`/`\` replaced with `%22`/`%5C`; CR/LF are stripped from the content type. The API accepts JPEG, PNG, GIF and WebP files up to 5 MB and sniffs the content server-side. Uploads are POSTs, so a 503 or ambiguous failure is not retried; 429 and pre-connect failures still follow [Retries](#retries). Assets are API-key only.
 
 ## News
@@ -662,7 +664,7 @@ for (JsonNode contact : page.autoPagingIterable()) {
 
 `size`, `isEmpty`, `get`, `records`, `pages`, `hasNextPage`, ordinary iteration and stopping early never perform network I/O. Records are read from the method's record key; a missing key or non-array value (including `{}` for conversations) yields an empty page. Pagination metadata is the object in `pages`, falling back to an object in `page`, or `{}` if neither exists; `hasNextPage()` is true only when `next` is a non-empty string. List endpoints that are not paginated still return a `Page` with empty metadata and `hasNextPage()` false.
 
-`nextPage()` and `nextPageAsync()` fetch exactly one page through the link, returning `null` (or a completed `null` future) at the end and applying the same retry, error, marker and parsing rules to that page. `autoPagingIterable()` starts with the current page's records and stops when there is no next link or a link repeats in the chain. For asynchronous traversal, call `nextPageAsync()` only when you need the next page; the SDK never prefetches:
+`nextPage()` and `nextPageAsync()` fetch exactly one page through the link, returning `null` (or a completed `null` future) at the end and applying the same retry, error, marker and parsing rules to that page. `autoPagingIterable()` starts with the current page's records and stops when there is no next link or a link repeats in the chain. If fetching a page fails, further calls on that iterator rethrow the failure without sending another request. For asynchronous traversal, call `nextPageAsync()` only when you need the next page; the SDK never prefetches:
 
 ```java
 Page current = client.contacts().listAsync().get();
@@ -782,7 +784,7 @@ One `GistClient` can be shared across threads. Resource readers are cached and h
 
 ## Java versions
 
-Requires Java 11 or later. The build compiles with Maven's `maven.compiler.release=11`; the SDK sends `User-Agent: gist-api-java/1.0.0 java/<runtime version>` (version injected from the build). Runtime dependencies are Jackson 2 Databind 2.17.2 and Apache HttpClient 5.7.
+Requires Java 11 or later. The build compiles with Maven's `maven.compiler.release=11`; the SDK sends `User-Agent: gist-api-java/1.0.0 java/<runtime version>` (version injected from the build). Response parsing uses Jackson’s default stream constraints, including its limit of 20 million characters per JSON string in the declared dependency version. Runtime dependencies are Jackson 2 Databind 2.17.2 and Apache HttpClient 5.7.
 
 ## Development
 

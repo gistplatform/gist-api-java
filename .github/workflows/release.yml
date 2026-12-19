@@ -102,7 +102,9 @@ jobs:
                   fail(f"{doc} is empty.")
 
           readme = Path("README.md").read_text(encoding="utf-8")
-          if f"<version>{version}</version>" not in readme or f'implementation("com.getgist:gist-api:{version}")' not in readme:
+          if f"gist-api-java/{version} java/" not in readme:
+              fail("README User-Agent must match the release version.")
+          if f"<artifactId>gist-api</artifactId>\n  <version>{version}</version>" not in readme or f'implementation("com.getgist:gist-api:{version}")' not in readme:
               fail("README Maven and Gradle examples must match the release version.")
 
           try:
@@ -180,6 +182,7 @@ jobs:
     name: Clean consumer (Java ${{ matrix.java }})
     needs: guard
     strategy:
+      fail-fast: false
       matrix:
         java: ["11", "17"]
     runs-on: ubuntu-latest
@@ -228,7 +231,7 @@ jobs:
           CENTRAL_PORTAL_USERNAME: ${{ secrets.CENTRAL_PORTAL_USERNAME }}
           CENTRAL_PORTAL_PASSWORD: ${{ secrets.CENTRAL_PORTAL_PASSWORD }}
           MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
-        run: mvn --batch-mode --no-transfer-progress -Prelease -DskipTests deploy
+        run: mvn --batch-mode --no-transfer-progress -Prelease -Dmaven.test.skip=true deploy
 
   github-release:
     name: Create GitHub release
