@@ -28,7 +28,9 @@ fi
 
 env -u GIST_API_KEY "$MVN_BIN" -q -DskipTests test-compile
 CLASSPATH_FILE="$ROOT/target/smoke-classpath.txt"
-env -u GIST_API_KEY "$MVN_BIN" -q dependency:build-classpath -Dmdep.outputFile="$CLASSPATH_FILE"
+env -u GIST_API_KEY "$MVN_BIN" -q \
+  org.apache.maven.plugins:maven-dependency-plugin:3.7.0:build-classpath \
+  -DincludeScope=runtime -Dmdep.outputFile="$CLASSPATH_FILE"
 CP="$ROOT/target/test-classes:$ROOT/target/classes:$(cat "$CLASSPATH_FILE")"
 
 exec "$JAVA_BIN" -cp "$CP" com.getgist.api.SmokeRunner

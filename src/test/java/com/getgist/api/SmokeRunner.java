@@ -289,7 +289,7 @@ public final class SmokeRunner {
   private void checkPagination() {
     Page page = step("contacts.list", () -> client.contacts().list(map("per_page", 2)));
     if (page == null) {
-      recordFailure("contacts.list next_page");
+      recordFailure("contacts.list next_page", "prerequisite failed");
       return;
     }
     if (!page.hasNextPage()) {
@@ -726,7 +726,7 @@ public final class SmokeRunner {
   private void checkNews() {
     Page centersPage = step("news_centers.list", () -> client.newsCenters().list());
     if (centersPage == null) {
-      recordFailure("news_items");
+      recordFailure("news_items", "prerequisite failed");
       return;
     }
     List<JsonNode> centers = centersPage.records();
@@ -769,7 +769,7 @@ public final class SmokeRunner {
   private void checkEcommerce() {
     Page storesPage = step("ecommerce.stores.list", () -> client.ecommerce().stores().list());
     if (storesPage == null) {
-      recordFailure("ecommerce");
+      recordFailure("ecommerce", "prerequisite failed");
       return;
     }
     String storeName = name("store");
@@ -780,7 +780,7 @@ public final class SmokeRunner {
             "currency_code", "USD")));
     Object storeId = responseFieldId(created, "store_id");
     if (storeId == null || (storeId instanceof String && ((String) storeId).trim().isEmpty())) {
-      recordFailure("ecommerce");
+      recordFailure("ecommerce", "prerequisite failed");
       return;
     }
 
@@ -791,7 +791,9 @@ public final class SmokeRunner {
     });
 
     String customerId = name("customer");
-    String customerEmail = name("customer") + "@example.com";
+    // The API validates ecommerce customer email deliverability via validate_email_dns;
+    // example.com is rejected for this resource, so only ecommerce uses Mailinator as in Node.
+    String customerEmail = customerId + "@mailinator.com";
     step("ecommerce.customers.create", () -> client.ecommerce().customers().create(
         storeId,
         map(
@@ -886,7 +888,7 @@ public final class SmokeRunner {
     Page first = step("conversations.search", () -> client.conversations().search(
         filter, map("per_page", 1)));
     if (first == null) {
-      recordFailure("conversations.search next_page");
+      recordFailure("conversations.search next_page", "prerequisite failed");
       return;
     }
     if (!first.hasNextPage()) {
@@ -986,7 +988,7 @@ public final class SmokeRunner {
     JsonNode deleted = step("contacts.delete", () -> client.contacts().delete(
         need(contactId, "contact was not created")));
     if (deleted == null) {
-      recordFailure("contacts.find after delete");
+      recordFailure("contacts.find after delete", "prerequisite failed");
       return;
     }
     expectError("contacts.find after delete", NotFoundError.class, () -> {
@@ -1046,7 +1048,7 @@ public final class SmokeRunner {
       recordSkip(name, e.getMessage());
       return null;
     } catch (Exception e) {
-      recordFailure(name);
+      recordFailure(name, safeFailureReason(e));
       return null;
     }
   }
@@ -1087,7 +1089,7 @@ public final class SmokeRunner {
   private <T> Object findFirst(
       String name, List<JsonNode> records, Function<Object, T> finder) {
     if (records == null) {
-      recordFailure(name + ".find");
+      recordFailure(name + ".find", "prerequisite failed");
       return null;
     }
     if (records.isEmpty()) {
@@ -1096,7 +1098,7 @@ public final class SmokeRunner {
     }
     Object id = responseId(records.get(0));
     if (id == null) {
-      recordFailure(name + ".find");
+      recordFailure(name + ".find", "unexpected response");
       return null;
     }
     step(name + ".find", () -> {
@@ -1111,9 +1113,57 @@ public final class SmokeRunner {
     findFirst(name, records(page), finder);
   }
 
-  private void recordFailure(String name) {
+  private void recordFailure(String name, String safeReason) {
     failures++;
-    failedSteps.add(name);
+    failedSteps.add(name + ": " + safeReason);
+  }
+
+  static String safeFailureReason(Throwable error) {
+    if (error == null) {
+      return "operation failed";
+    }
+    if (error instanceof AuthenticationError) {
+      return apiFailure("authentication failed", (ApiError) error);
+    }
+    if (error instanceof PermissionError) {
+      return apiFailure("permission denied", (ApiError) error);
+    }
+    if (error instanceof BadRequestError) {
+      return apiFailure("bad request", (ApiError) error);
+    }
+    if (error instanceof NotFoundError) {
+      return apiFailure("not found", (ApiError) error);
+    }
+    if (error instanceof UnprocessableEntityError) {
+      return apiFailure("unprocessable entity", (ApiError) error);
+    }
+    if (error instanceof RateLimitError) {
+      return apiFailure("rate limited", (ApiError) error);
+    }
+    if (error instanceof ServerError) {
+      return apiFailure("server error", (ApiError) error);
+    }
+    if (error instanceof ApiError) {
+      return apiFailure("api error", (ApiError) error);
+    }
+    if (error instanceof ConnectionError) {
+      return "connection failed";
+    }
+    if (error instanceof StepFailure) {
+      return "unexpected response";
+    }
+    if (error instanceof IllegalArgumentException) {
+      return "invalid argument";
+    }
+    if (error instanceof Error) {
+      return "sdk error";
+    }
+    return "operation failed";
+  }
+
+  private static String apiFailure(String category, ApiError error) {
+    Integer status = error.getStatus();
+    return status == null ? category : category + " (HTTP " + status + ")";
   }
 
   private void recordSkip(String name, String reason) {

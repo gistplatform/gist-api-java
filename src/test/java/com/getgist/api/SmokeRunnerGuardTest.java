@@ -155,6 +155,31 @@ class SmokeRunnerGuardTest {
   }
 
   @Test
+  void redirectOnIdentityCheckAbortsWithoutFollowingOrLeaking() throws Exception {
+    server.stubFor(get(urlEqualTo("/token/info"))
+        .willReturn(aResponse()
+            .withStatus(302)
+            .withHeader("Location", server.baseUrl() + "/redirected")
+            .withBody("{\"workspace_id\":\"4uowcpnl\",\"secret\":\"secret-payload\"}")));
+    server.stubFor(get(urlEqualTo("/redirected"))
+        .willReturn(aResponse().withStatus(200)
+            .withBody("{\"workspace_id\":\"4uowcpnl\"}")));
+    FixtureFactory factory = new FixtureFactory(server.baseUrl(), 0);
+    Result result = run(factory, env("GIST_API_KEY", FAKE_TOKEN), new String[0]);
+    assertEquals(1, result.code);
+    assertTrue(result.err.contains("abort: token_info failed"));
+    assertTrue(result.out.isEmpty());
+    assertFalse(result.out.contains("secret-payload"));
+    assertFalse(result.err.contains("secret-payload"));
+    assertFalse(result.err.contains(FAKE_TOKEN));
+    assertFalse(result.err.contains("Authorization"));
+    assertFalse(result.err.contains("Bearer"));
+    assertEquals(List.of(SmokeRunner.BASE_URL), factory.baseUrls);
+    assertOnlyIdentityGet(1);
+    server.verify(0, getRequestedFor(urlEqualTo("/redirected")));
+  }
+
+  @Test
   void connectionFailureAbortsWithZeroWritesAndNoLeak() throws Exception {
     try (LocalHttpFixture fixture = LocalHttpFixture.closeWithoutResponse()) {
       FixtureFactory factory = new FixtureFactory(fixture.baseUrl(), 0);
