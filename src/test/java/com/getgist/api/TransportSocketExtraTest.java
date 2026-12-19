@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -215,6 +217,32 @@ class TransportSocketExtraTest {
         assertEquals(1, server.connectionCount());
         assertTrue(postPause.delays.isEmpty());
       }
+    }
+  }
+
+  @Tag("CORE-118")
+  @Test
+  void untrustedServerCertificateIsNeverRetried() throws Exception {
+    WireMockServer server = new WireMockServer(WireMockConfiguration.options()
+        .bindAddress("127.0.0.1").dynamicHttpsPort().httpDisabled(true));
+    server.start();
+    try {
+      for (boolean async : new boolean[] {false, true}) {
+        TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+        ClientConfig config = TestSupport.config(
+            "t", "https://127.0.0.1:" + server.httpsPort(),
+            Duration.ofSeconds(3), Duration.ofSeconds(3), 2);
+        try (Transport transport = transport(config, pause)) {
+          Throwable failure = awaitFailure(transport, Request.get("/teams").build(), async);
+          assertInstanceOf(ConnectionError.class, failure);
+          assertTrue(hasCause(failure, SSLHandshakeException.class));
+          assertTrue(hasCause(failure, java.security.cert.CertificateException.class));
+          assertTrue(pause.delays.isEmpty());
+        }
+      }
+      assertTrue(server.getAllServeEvents().isEmpty());
+    } finally {
+      server.stop();
     }
   }
 
