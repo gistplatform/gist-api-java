@@ -393,7 +393,32 @@ class StagesTest {
   }
 
   @Test
-  void createValidatesParentBeforeChild() throws Exception {
+  void deleteMapsConflictsAndProtectedStageErrorsWithoutRetries() throws Exception {
+    String path = "/pipelines/3/stages/7";
+    for (int status : new int[] {409, 422}) {
+      server.resetAll();
+      String message = status == 409 ? "Stage has deals" : "Cannot delete a won stage";
+      server.stubFor(delete(urlEqualTo(path)).willReturn(aResponse().withStatus(status)
+          .withBody("{\"errors\":[{\"message\":\"" + message + "\"}]}")));
+      TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+      try (GistClient client = client(2, pause)) {
+        for (boolean async : new boolean[] {false, true}) {
+          Throwable failure = async
+              ? asyncFailure(client.stages().deleteAsync(3, 7))
+              : assertThrows(ApiError.class, () -> client.stages().delete(3, 7));
+          assertEquals(status == 409 ? ApiError.class : UnprocessableEntityError.class,
+              failure.getClass());
+          assertEquals(status, ((ApiError) failure).getStatus());
+          assertEquals(message, failure.getMessage());
+        }
+      }
+      server.verify(2, deleteRequestedFor(urlEqualTo(path)));
+      assertTrue(pause.delays.isEmpty());
+    }
+  }
+
+  @Test
+  void updateValidatesParentBeforeChild() throws Exception {
     try (GistClient client = client()) {
       for (boolean async : new boolean[] {false, true}) {
         Map<String, Object> attrs = TestSupport.map("name", "Qualified");
