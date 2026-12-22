@@ -515,8 +515,6 @@ Article and collection IDs are their `slug_id` strings. Article write bodies use
 
 **Until the API is fixed:**
 
-- `articles.list` without `status` returns only drafts; pass `Map.of("status", "published")` for published articles.
-- `articles.list(Map.of("collection_id", ...))` currently raises `ServerError` (HTTP 500).
 - The page links of `articles.search` drop `search_text` and other unlisted filters, so `nextPage()` and `autoPagingIterable()` return unfiltered results. Pass `page` yourself on each `articles.search` call together with the original `search_text` (for example `Map.of("search_text", "refund", "page", 2)`).
 - `collections.update` currently returns HTTP 500 (`ServerError`) until convertfox-external-api#97 is fixed; the smoke script skips it.
 
