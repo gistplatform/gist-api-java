@@ -34,6 +34,10 @@ public final class ConsumerCheck {
     AtomicInteger ticketCreates = new AtomicInteger();
     AtomicInteger ticketUpdates = new AtomicInteger();
     AtomicInteger ticketConversions = new AtomicInteger();
+    AtomicInteger ticketMessages = new AtomicInteger();
+    AtomicInteger ticketNotes = new AtomicInteger();
+    AtomicInteger ticketAssignments = new AtomicInteger();
+    AtomicInteger ticketStatusChanges = new AtomicInteger();
 
     HttpServer server = HttpServer.create(
         new InetSocketAddress("127.0.0.1", 0), 0);
@@ -112,6 +116,64 @@ public final class ConsumerCheck {
         respond(exchange, 201, "{\"ticket\":{\"id\":12}}");
       } else {
         respond(exchange, 404, "{\"errors\":[\"unexpected ticket conversion\"]}");
+      }
+    });
+    server.createContext("/tickets/7/messages", exchange -> {
+      String method = exchange.getRequestMethod();
+      String query = exchange.getRequestURI().getRawQuery();
+      if ("POST".equals(method)) {
+        String body = new String(
+            exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        if ("{\"teammate_id\":5,\"body\":\"Consumer note\",\"message_type\":\"note\"}"
+            .equals(body)) {
+          ticketNotes.incrementAndGet();
+          respond(exchange, 200,
+              "{\"message\":{\"id\":21,\"ticket_id\":7,\"message_type\":\"note\","
+                  + "\"author\":{\"type\":\"teammate\",\"id\":5},"
+                  + "\"body\":\"Consumer note\"}}");
+        } else {
+          respond(exchange, 404, "{\"errors\":[\"unexpected ticket note\"]}");
+        }
+      } else if (query == null) {
+        ticketMessages.incrementAndGet();
+        respond(exchange, 200,
+            "{\"messages\":[{\"id\":21,\"ticket_id\":7,\"body\":\"Stock checked\"}],"
+                + "\"pages\":{}}");
+      } else if ("per_page=1".equals(query)) {
+        ticketMessages.incrementAndGet();
+        respond(exchange, 200,
+            "{\"messages\":[{\"id\":21,\"ticket_id\":7}],"
+                + "\"pages\":{\"next\":\"/tickets/7/messages?per_page=1"
+                + "&starting_after=cursor\",\"starting_after\":\"cursor\"}}");
+      } else if ("per_page=1&starting_after=cursor".equals(query)) {
+        ticketMessages.incrementAndGet();
+        respond(exchange, 200, "{\"messages\":[],\"pages\":{}}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected ticket messages query\"]}");
+      }
+    });
+    server.createContext("/tickets/7/assign", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("PATCH".equals(exchange.getRequestMethod())
+          && "{\"assignee_id\":9,\"assignee_type\":\"team\"}".equals(body)) {
+        ticketAssignments.incrementAndGet();
+        respond(exchange, 200,
+            "{\"ticket\":{\"id\":7,\"team_assigned_id\":9,\"teammate_assigned_id\":null}}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected ticket assignment\"]}");
+      }
+    });
+    server.createContext("/tickets/7/status", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("PATCH".equals(exchange.getRequestMethod())
+          && "{\"state\":\"snoozed\",\"snooze_until\":1800000000}".equals(body)) {
+        ticketStatusChanges.incrementAndGet();
+        respond(exchange, 200,
+            "{\"ticket\":{\"id\":7,\"state\":\"snoozed\",\"snoozed_until\":1800000000}}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected ticket status\"]}");
       }
     });
     server.start();
@@ -216,9 +278,71 @@ public final class ConsumerCheck {
             "tickets.updateAsync returned " + updatedTicketAsync);
         check(ticketUpdates.get() == 2,
             "expected two PATCH /tickets/7 requests, got " + ticketUpdates.get());
+        Page messages = client.tickets().messages(7);
+        check(messages.size() == 1
+                && messages.get(0).get("ticket_id").asInt() == 7,
+            "tickets.messages returned " + messages.records());
+        Page messagesAsync = client.tickets().messagesAsync(7).get(5, TimeUnit.SECONDS);
+        check(messagesAsync.size() == 1
+                && messagesAsync.get(0).get("ticket_id").asInt() == 7,
+            "tickets.messagesAsync returned " + messagesAsync.records());
+        Page filteredMessages = client.tickets().messages(7, Map.of("per_page", 1));
+        check(filteredMessages.hasNextPage()
+                && "cursor".equals(
+                    filteredMessages.pages().path("starting_after").asText()),
+            "tickets.messages per_page=1 returned " + filteredMessages.pages());
+        Page emptyMessages = filteredMessages.nextPage();
+        check(emptyMessages != null && emptyMessages.isEmpty()
+                && !emptyMessages.hasNextPage(),
+            "tickets.messages nextPage returned " + emptyMessages);
+        check(ticketMessages.get() == 4,
+            "expected four GET /tickets/7/messages requests, got " + ticketMessages.get());
+        Map<String, Object> noteAttrs = new LinkedHashMap<>();
+        noteAttrs.put("teammate_id", 5);
+        noteAttrs.put("body", "Consumer note");
+        noteAttrs.put("message_type", "note");
+        JsonNode note = client.tickets().addNote(7, noteAttrs);
+        check(note.get("id").asInt() == 21
+                && "note".equals(note.path("message_type").asText()),
+            "tickets.addNote returned " + note);
+        JsonNode noteAsync = client.tickets().addNoteAsync(7, noteAttrs)
+            .get(5, TimeUnit.SECONDS);
+        check(noteAsync.get("id").asInt() == 21
+                && "Consumer note".equals(noteAsync.path("body").asText()),
+            "tickets.addNoteAsync returned " + noteAsync);
+        check(ticketNotes.get() == 2,
+            "expected two POST /tickets/7/messages requests, got " + ticketNotes.get());
+        Map<String, Object> assignAttrs = new LinkedHashMap<>();
+        assignAttrs.put("assignee_id", 9);
+        assignAttrs.put("assignee_type", "team");
+        JsonNode assigned = client.tickets().assign(7, assignAttrs);
+        check(assigned.get("team_assigned_id").asInt() == 9,
+            "tickets.assign returned " + assigned);
+        JsonNode assignedAsync = client.tickets().assignAsync(7, assignAttrs)
+            .get(5, TimeUnit.SECONDS);
+        check(assignedAsync.get("team_assigned_id").asInt() == 9,
+            "tickets.assignAsync returned " + assignedAsync);
+        check(ticketAssignments.get() == 2,
+            "expected two PATCH /tickets/7/assign requests, got " + ticketAssignments.get());
+        Map<String, Object> statusAttrs = new LinkedHashMap<>();
+        statusAttrs.put("state", "snoozed");
+        statusAttrs.put("snooze_until", 1800000000L);
+        JsonNode status = client.tickets().changeStatus(7, statusAttrs);
+        check("snoozed".equals(status.get("state").asText())
+                && status.get("snoozed_until").asLong() == 1800000000L,
+            "tickets.changeStatus returned " + status);
+        JsonNode statusAsync = client.tickets().changeStatusAsync(7, statusAttrs)
+            .get(5, TimeUnit.SECONDS);
+        check("snoozed".equals(statusAsync.get("state").asText())
+                && statusAsync.get("snoozed_until").asLong() == 1800000000L,
+            "tickets.changeStatusAsync returned " + statusAsync);
+        check(ticketStatusChanges.get() == 2,
+            "expected two PATCH /tickets/7/status requests, got "
+                + ticketStatusChanges.get());
       }
-      System.out.println("CONSUMER CHECK OK: id=123 sync/async, ticket reads, search and writes "
-          + "sync/async, lazy page two fetched once, java=" + System.getProperty("java.version"));
+      System.out.println("CONSUMER CHECK OK: id=123 sync/async, ticket reads, search, writes "
+          + "and activity sync/async, lazy page two fetched once, java="
+          + System.getProperty("java.version"));
     } finally {
       server.stop(0);
     }

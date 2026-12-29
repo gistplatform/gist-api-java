@@ -92,6 +92,11 @@ class ParityCheckerTest {
     assertOperation(discovery, "tickets.search", "com.getgist.api.Tickets", "search", 4);
     assertOperation(discovery, "tickets.create", "com.getgist.api.Tickets", "create", 1);
     assertOperation(discovery, "tickets.update", "com.getgist.api.Tickets", "update", 1);
+    assertOperation(discovery, "tickets.messages", "com.getgist.api.Tickets", "messages", 2);
+    assertOperation(discovery, "tickets.add_note", "com.getgist.api.Tickets", "addNote", 1);
+    assertOperation(discovery, "tickets.assign", "com.getgist.api.Tickets", "assign", 1);
+    assertOperation(
+        discovery, "tickets.change_status", "com.getgist.api.Tickets", "changeStatus", 1);
     assertOperation(
         discovery, "conversations.convert_to_ticket", "com.getgist.api.Conversations",
         "convertToTicket", 1);
@@ -121,7 +126,7 @@ class ParityCheckerTest {
     String report = result.render();
     assertTrue(report.contains("PARITY OK"), report);
     assertTrue(
-        report.contains("SUMMARY: operations=148/148 sync, 148/148 async; cases=478/478"),
+        report.contains("SUMMARY: operations=152/152 sync, 152/152 async; cases=486/486"),
         report);
     assertTrue(report.contains("contacts.list | class=com.getgist.api.Contacts"), report);
     assertTrue(report.contains("CORE-001 | tests=case_CORE_001()"), report);
@@ -197,7 +202,7 @@ class ParityCheckerTest {
   @Test
   void explicitCaseInventoryRejectsMissingNewSliceAndArbitraryReplacement() throws Exception {
     for (String missingCase :
-        new String[] {"RES-320", "RES-328", "RES-338", "RES-340", "RES-346"}) {
+        new String[] {"RES-320", "RES-328", "RES-338", "RES-340", "RES-346", "RES-354"}) {
       ObjectNode manifest = loadManifestNode();
       ArrayNode cases = (ArrayNode) manifest.get("cases");
       for (int i = cases.size() - 1; i >= 0; i--) {
@@ -226,7 +231,7 @@ class ParityCheckerTest {
     ArrayNode replacedCases = (ArrayNode) replaced.get("cases");
     for (int i = replacedCases.size() - 1; i >= 0; i--) {
       if ("RES-320".equals(replacedCases.get(i).asText())) {
-        replacedCases.set(i, "RES-347");
+        replacedCases.set(i, "RES-355");
       }
     }
     Path replacedManifest = tempDir.resolve("replaced-slice-manifest.json");
@@ -242,7 +247,7 @@ class ParityCheckerTest {
             null);
     assertFalse(replacedResult.ok, replacedResult.render());
     assertTrue(replacedResult.render().contains("RES-320"), replacedResult.render());
-    assertTrue(replacedResult.render().contains("unexpected cases: RES-347"), replacedResult.render());
+    assertTrue(replacedResult.render().contains("unexpected cases: RES-355"), replacedResult.render());
   }
 
   @Test
@@ -590,6 +595,78 @@ class ParityCheckerTest {
     assertTrue(
         mismatchedTicketCreate.render().contains("overload parity mismatch"),
         mismatchedTicketCreate.render());
+
+    String syncOnlyTicketsActivity =
+        "package com.getgist.api; public class Tickets {"
+            + " public Object messages(Object ticketId) { return null; }"
+            + " public Object addNote(Object ticketId, java.util.Map<String, ?> attrs) {"
+            + " return null; }"
+            + " public Object assign(Object ticketId, java.util.Map<String, ?> attrs) {"
+            + " return null; }"
+            + " public Object changeStatus(Object ticketId, java.util.Map<String, ?> attrs) {"
+            + " return null; } }";
+    Path ticketsActivityClasses =
+        compileFixture(
+            tempDir.resolve("missing-tickets-activity-async"),
+            mapOf("GistClient", ticketsClient, "Tickets", syncOnlyTicketsActivity));
+    ParityChecker.DiscoveryResult missingTicketActivityAsync =
+        ParityChecker.discoverOperations(
+            ticketsActivityClasses,
+            List.of(
+                "tickets.messages",
+                "tickets.add_note",
+                "tickets.assign",
+                "tickets.change_status"));
+    String missingActivityReport = missingTicketActivityAsync.render();
+    assertTrue(missingActivityReport.contains("tickets.messages"), missingActivityReport);
+    assertTrue(missingActivityReport.contains("messagesAsync"), missingActivityReport);
+    assertTrue(missingActivityReport.contains("tickets.add_note"), missingActivityReport);
+    assertTrue(missingActivityReport.contains("addNoteAsync"), missingActivityReport);
+    assertTrue(missingActivityReport.contains("tickets.assign"), missingActivityReport);
+    assertTrue(missingActivityReport.contains("assignAsync"), missingActivityReport);
+    assertTrue(missingActivityReport.contains("tickets.change_status"), missingActivityReport);
+    assertTrue(missingActivityReport.contains("changeStatusAsync"), missingActivityReport);
+
+    String mismatchedTicketsActivity =
+        "package com.getgist.api; public class Tickets {"
+            + " public Object messages(Object ticketId) { return null; }"
+            + " public Object messages(Object ticketId, java.util.Map<String, ?> query) {"
+            + " return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> messagesAsync("
+            + "Object ticketId) { return null; }"
+            + " public Object addNote(Object ticketId, java.util.Map<String, ?> attrs) {"
+            + " return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> addNoteAsync("
+            + "Object ticketId) { return null; }"
+            + " public Object assign(Object ticketId, java.util.Map<String, ?> attrs) {"
+            + " return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> assignAsync("
+            + "Object ticketId) { return null; }"
+            + " public Object changeStatus(Object ticketId, java.util.Map<String, ?> attrs) {"
+            + " return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> changeStatusAsync("
+            + "Object ticketId) { return null; } }";
+    Path ticketsActivityMismatchClasses =
+        compileFixture(
+            tempDir.resolve("mismatched-tickets-activity"),
+            mapOf("GistClient", ticketsClient, "Tickets", mismatchedTicketsActivity));
+    ParityChecker.DiscoveryResult mismatchedTicketActivity =
+        ParityChecker.discoverOperations(
+            ticketsActivityMismatchClasses,
+            List.of(
+                "tickets.messages",
+                "tickets.add_note",
+                "tickets.assign",
+                "tickets.change_status"));
+    String mismatchedActivityReport = mismatchedTicketActivity.render();
+    assertTrue(mismatchedActivityReport.contains("tickets.messages"), mismatchedActivityReport);
+    assertTrue(mismatchedActivityReport.contains("tickets.add_note"), mismatchedActivityReport);
+    assertTrue(mismatchedActivityReport.contains("tickets.assign"), mismatchedActivityReport);
+    assertTrue(
+        mismatchedActivityReport.contains("tickets.change_status"), mismatchedActivityReport);
+    assertTrue(
+        mismatchedActivityReport.contains("overload parity mismatch"),
+        mismatchedActivityReport);
   }
 
   @Test

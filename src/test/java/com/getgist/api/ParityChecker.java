@@ -29,8 +29,8 @@ import java.util.regex.Pattern;
  * the compiled SDK classes and target/executed-cases.json produced by ExecutedCaseTracker.
  */
 final class ParityChecker {
-  static final int OPERATION_COUNT = 148;
-  static final int CASE_COUNT = 478;
+  static final int OPERATION_COUNT = 152;
+  static final int CASE_COUNT = 486;
   private static final List<CaseSlice> CASE_SLICES = Collections.unmodifiableList(Arrays.asList(
       new CaseSlice("CORE", 1, 132),
       new CaseSlice("RES", 1, 310),
@@ -38,7 +38,8 @@ final class ParityChecker {
       new CaseSlice("RES", 321, 328),
       new CaseSlice("RES", 329, 338),
       new CaseSlice("RES", 339, 340),
-      new CaseSlice("RES", 341, 346)));
+      new CaseSlice("RES", 341, 346),
+      new CaseSlice("RES", 347, 354)));
   private static final String GIST_CLIENT = "com/getgist/api/GistClient";
   private static final String ECOMMERCE = "com/getgist/api/Ecommerce";
   private static final String RESOURCE = "com/getgist/api/Resource";

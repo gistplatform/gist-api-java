@@ -1,5 +1,5 @@
 {
-  "contract_sha256": "54ab319a14d0d68d8eb1f5463133371abbf0ac612e1037dc74395f37d81fa117",
+  "contract_sha256": "43273145c5cc8c274294bf7daf02a245935185037b8b836a10a80a998a31e49f",
   "operations": [
     "client.token_info",
     "contacts.list",
@@ -148,7 +148,11 @@
     "tickets.search",
     "tickets.create",
     "conversations.convert_to_ticket",
-    "tickets.update"
+    "tickets.update",
+    "tickets.messages",
+    "tickets.add_note",
+    "tickets.assign",
+    "tickets.change_status"
   ],
   "cases": [
     "CORE-001",
@@ -628,7 +632,15 @@
     "RES-343",
     "RES-344",
     "RES-345",
-    "RES-346"
+    "RES-346",
+    "RES-347",
+    "RES-348",
+    "RES-349",
+    "RES-350",
+    "RES-351",
+    "RES-352",
+    "RES-353",
+    "RES-354"
   ],
   "operation_tests": {
     "client.token_info": [
@@ -1074,6 +1086,18 @@
     ],
     "tickets.update": [
       "TicketsTest::updatePatchesTicketAttributesAndUnwrapsTicketEnvelope"
+    ],
+    "tickets.messages": [
+      "TicketsInternalTest::messagesRequestsNotesWithPagingFiltersAndReturnsMessagesList"
+    ],
+    "tickets.add_note": [
+      "TicketsInternalTest::addNotePostsPrivateNoteWithActorAndUnwrapsMessageEnvelope"
+    ],
+    "tickets.assign": [
+      "TicketsInternalTest::assignAssignsTeammateAndUnwrapsTicketEnvelope"
+    ],
+    "tickets.change_status": [
+      "TicketsInternalTest::changeStatusClosesTicketAndUnwrapsTicketEnvelope"
     ]
   }
 }

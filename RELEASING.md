@@ -28,7 +28,7 @@ mvn --batch-mode --no-transfer-progress clean verify
 scripts/verify-consumer
 ```
 
-`mvn clean verify` runs JUnit 5 and parity checks (148 operations in each sync and async mode, 478 named cases), then attaches the sources and Javadoc JARs. `scripts/verify-consumer` installs into a fresh temporary Maven repository, checks the installed POM metadata, main JAR, sources JAR and Javadoc JAR contents, then compiles and runs a clean Java 11 consumer against loopback. The consumer checks `contacts().find(123)` and `findAsync(123)` expose numeric id `123` directly, checks ticket type, state and ticket reads plus ticket search and writes in sync and async modes, and checks two-page list iteration fetches page two only during `autoPagingIterable()`, exactly once.
+`mvn clean verify` runs JUnit 5 and parity checks (152 operations in each sync and async mode, 486 named cases), then attaches the sources and Javadoc JARs. `scripts/verify-consumer` installs into a fresh temporary Maven repository, checks the installed POM metadata, main JAR, sources JAR and Javadoc JAR contents, then compiles and runs a clean Java 11 consumer against loopback. The consumer checks `contacts().find(123)` and `findAsync(123)` expose numeric id `123` directly, checks ticket type, state and ticket reads plus ticket search, writes and private notes/assignment/status in sync and async modes, and checks two-page list iteration fetches page two only during `autoPagingIterable()`, exactly once.
 
 When a workspace checkout of `docs/sdk/contract.md` is available, also check the parity manifest against the contract. Adjust the path to the contract for the checkout location:
 
@@ -36,7 +36,7 @@ When a workspace checkout of `docs/sdk/contract.md` is available, also check the
 scripts/parity ../docs/sdk/contract.md
 ```
 
-`scripts/parity` reads the classes and executed-case report produced by `mvn clean verify`. Expected output ends with `PARITY OK` and `operations=148/148 sync, 148/148 async; cases=478/478`.
+`scripts/parity` reads the classes and executed-case report produced by `mvn clean verify`. Expected output ends with `PARITY OK` and `operations=152/152 sync, 152/152 async; cases=486/486`.
 
 Inspect the three JARs before release if needed:
 

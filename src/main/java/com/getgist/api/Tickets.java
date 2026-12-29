@@ -86,6 +86,64 @@ public final class Tickets extends Resource {
         path("tickets", requireId(id)), attributes(attrs), "ticket"));
   }
 
+  public Page messages(Object ticketId) {
+    return messages(ticketId, null);
+  }
+
+  public Page messages(Object ticketId, Map<String, ?> query) {
+    return listAt(messagesPath(ticketId), query, "messages");
+  }
+
+  public CompletableFuture<Page> messagesAsync(Object ticketId) {
+    return messagesAsync(ticketId, null);
+  }
+
+  public CompletableFuture<Page> messagesAsync(Object ticketId, Map<String, ?> query) {
+    return asyncCall(() -> listAtAsync(messagesPath(ticketId), query, "messages"));
+  }
+
+  public JsonNode addNote(Object ticketId, Map<String, ?> attrs) {
+    return httpPost(messagesPath(ticketId), attributes(attrs), "message");
+  }
+
+  public CompletableFuture<JsonNode> addNoteAsync(Object ticketId, Map<String, ?> attrs) {
+    return asyncCall(() -> httpPostAsync(
+        messagesPath(ticketId), attributes(attrs), "message"));
+  }
+
+  public JsonNode assign(Object ticketId, Map<String, ?> attrs) {
+    return httpPatch(
+        path("tickets", requireId(ticketId, "ticket_id"), "assign"),
+        attributes(attrs),
+        "ticket");
+  }
+
+  public CompletableFuture<JsonNode> assignAsync(Object ticketId, Map<String, ?> attrs) {
+    return asyncCall(() -> httpPatchAsync(
+        path("tickets", requireId(ticketId, "ticket_id"), "assign"),
+        attributes(attrs),
+        "ticket"));
+  }
+
+  public JsonNode changeStatus(Object ticketId, Map<String, ?> attrs) {
+    return httpPatch(
+        path("tickets", requireId(ticketId, "ticket_id"), "status"),
+        attributes(attrs),
+        "ticket");
+  }
+
+  public CompletableFuture<JsonNode> changeStatusAsync(
+      Object ticketId, Map<String, ?> attrs) {
+    return asyncCall(() -> httpPatchAsync(
+        path("tickets", requireId(ticketId, "ticket_id"), "status"),
+        attributes(attrs),
+        "ticket"));
+  }
+
+  private static String messagesPath(Object ticketId) {
+    return path("tickets", requireId(ticketId, "ticket_id"), "messages");
+  }
+
   private static Map<String, Object> searchBody(Object filterQuery) {
     Object filter = filterQuery == null
         || (filterQuery instanceof JsonNode && ((JsonNode) filterQuery).isNull())
