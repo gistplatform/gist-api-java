@@ -1,5 +1,5 @@
 {
-  "contract_sha256": "2f8710570543d18d15e2ff30d1e7e6151aceba1ab80c2e6880e11fbcc2e7d6df",
+  "contract_sha256": "4cd84e66eeffecd58b80cdb3bee81f5f27592f251408809fa9a8c88c2bd3bffd",
   "operations": [
     "client.token_info",
     "contacts.list",
@@ -135,7 +135,11 @@
     "article_redirects.find",
     "article_redirects.create",
     "article_redirects.update",
-    "article_redirects.delete"
+    "article_redirects.delete",
+    "collections.contents",
+    "collections.update_contents",
+    "help_center.contents",
+    "help_center.update_contents"
   ],
   "cases": [
     "CORE-001",
@@ -589,7 +593,15 @@
     "RES-317",
     "RES-318",
     "RES-319",
-    "RES-320"
+    "RES-320",
+    "RES-321",
+    "RES-322",
+    "RES-323",
+    "RES-324",
+    "RES-325",
+    "RES-326",
+    "RES-327",
+    "RES-328"
   ],
   "operation_tests": {
     "client.token_info": [
@@ -996,6 +1008,18 @@
     ],
     "article_redirects.delete": [
       "ArticleRedirectsTest::deleteSendsBodylessDeleteAndReturnsWholeBody"
+    ],
+    "collections.contents": [
+      "CollectionsTest::contentsRequestsQueryParamsAndReturnsItemsList"
+    ],
+    "collections.update_contents": [
+      "CollectionsTest::updateContentsPatchesJsonAndReturnsWholeSuccessBody"
+    ],
+    "help_center.contents": [
+      "HelpCenterTest::contentsRequestsHomeItemsWithQueryParamsAndReturnsItemsList"
+    ],
+    "help_center.update_contents": [
+      "HelpCenterTest::updateContentsPatchesJsonAndReturnsWholeSuccessBody"
     ]
   }
 }

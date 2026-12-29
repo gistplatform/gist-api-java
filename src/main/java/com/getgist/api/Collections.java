@@ -65,4 +65,40 @@ public final class Collections extends Resource {
       return httpDeleteAsync(path("collections", checked), null, null, null, "message");
     });
   }
+
+  public Page contents(Object collectionId) {
+    return listAt(contentsPath(collectionId), null, "items");
+  }
+
+  public Page contents(Object collectionId, Map<String, ?> query) {
+    return listAt(contentsPath(collectionId), query, "items");
+  }
+
+  public CompletableFuture<Page> contentsAsync(Object collectionId) {
+    return asyncCall(() -> listAtAsync(contentsPath(collectionId), null, "items"));
+  }
+
+  public CompletableFuture<Page> contentsAsync(
+      Object collectionId, Map<String, ?> query) {
+    return asyncCall(() -> listAtAsync(contentsPath(collectionId), query, "items"));
+  }
+
+  public JsonNode updateContents(Object collectionId, Map<String, ?> attrs) {
+    Object checked = requireId(collectionId, "collection_id");
+    return httpPatch(
+        path("collections", checked, "contents"), attributes(attrs), null, "success");
+  }
+
+  public CompletableFuture<JsonNode> updateContentsAsync(
+      Object collectionId, Map<String, ?> attrs) {
+    return asyncCall(() -> {
+      Object checked = requireId(collectionId, "collection_id");
+      return httpPatchAsync(
+          path("collections", checked, "contents"), attributes(attrs), null, "success");
+    });
+  }
+
+  private static String contentsPath(Object collectionId) {
+    return path("collections", requireId(collectionId, "collection_id"), "contents");
+  }
 }

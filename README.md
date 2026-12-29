@@ -1,6 +1,6 @@
 # gist-api-java
 
-A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections and article redirects, news, file uploads and ecommerce.
+A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents and article redirects, news, file uploads and ecommerce.
 
 Resource methods return Jackson `JsonNode` values: the API's JSON with its outer wrapper removed where the resource method identifies one. List methods return a `Page` (see [Pagination](#pagination)). Every synchronous operation has a `CompletableFuture` counterpart with an `Async` suffix. Attributes and filters are passed as `Map<String, ?>` with literal API field names; caller input is never mutated.
 
@@ -137,7 +137,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `tags` | Yes |
 | `teams`, `teammates` | Yes |
 | `client.tokenInfo` | Yes, with any valid token |
-| Subscription types, segments, forms, campaigns, companies, company properties, notes, pipelines, stages, deals, articles, collections, article redirects, assets, news and ecommerce | No: API key only |
+| Subscription types, segments, forms, campaigns, companies, company properties, notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news and ecommerce | No: API key only |
 
 The API rate limit is 100 requests per 10 seconds per workspace. Requests over the limit return `429` (`RateLimitError`); the client retries them as described under [Retries](#retries).
 
@@ -509,9 +509,26 @@ client.collections().create(Map.of(
 client.collections().update("getting-started", Map.of(
     "translations", Map.of("en", Map.of("name", "Getting started"))));
 JsonNode deletedCollection = client.collections().delete("getting-started"); // message
+
+// Collection and Help Center home contents (filters: language, page, per_page up to 60)
+Page collectionContents = client.collections().contents("42", Map.of(
+    "language", "en", "page", 1, "per_page", 50));
+Page homeContents = client.helpCenter().contents(Map.of("language", "en"));
+
+// Updates send only a JSON object with one of order, move or remove
+client.collections().updateContents("42", Map.of(
+    "order", List.of("article_7", "collection_8")));
+client.collections().updateContents("42", Map.of(
+    "move", List.of("article_7", Map.of("type", "collection", "id", 8)),
+    "position", 1));
+JsonNode updatedHome = client.helpCenter().updateContents(Map.of(
+    "order", List.of("collection_42", "collection_57")));
+client.helpCenter().updateContents(Map.of("remove", List.of("collection_57")));
 ```
 
 Article and collection IDs are their `slug_id` strings. Article write bodies use a `translations` map keyed by locale, with each translation carrying `title`, `html_text`, optional `description`, `status` (`draft` or `published`) and `author_id`; `parent_id` is the primary collection's slug id and `secondary_ids` lists additional collection slug ids. Collection write bodies use locale-keyed `translations` values with `name`, optional `description`/`icon`, and `parent_collection_id` for nesting. Deletes return the whole `{"message": ...}` body. Articles and collections are API-key only; article list/search responses use the `page` metadata key, which `Page` reads via its fallback.
+
+Contents reads return `items` with a `page` metadata object. Contents updates accept exactly one of `order`, `move` or `remove`; `position` is allowed only with `move`, `order` must list every slot, `move`/`remove` take 1–100 unique entries, and home or `remove` accepts collections only. Entries are `article_N`/`collection_N` strings or `Map.of("type", "article" | "collection", "id", N)` objects and are sent unchanged. Updates return the whole `{"success": true}` body or raise `UnprocessableEntityError` for invalid combinations. The contents endpoints require a workspace API key; read-only keys can read contents but receive `403` (`PermissionError`) on updates.
 
 **Until the API is fixed:**
 
@@ -819,7 +836,7 @@ From the SDK checkout, with a JDK 11+ and Maven on `PATH`:
 mvn clean verify
 ```
 
-This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 135 operations in both synchronous and `Async` form and 452 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
+This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 139 operations in both synchronous and `Async` form and 460 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
 
 ```sh
 scripts/parity

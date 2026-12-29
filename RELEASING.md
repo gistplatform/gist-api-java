@@ -28,7 +28,7 @@ mvn --batch-mode --no-transfer-progress clean verify
 scripts/verify-consumer
 ```
 
-`mvn clean verify` runs JUnit 5 and parity checks (135 operations in each sync and async mode, 452 named cases), then attaches the sources and Javadoc JARs. `scripts/verify-consumer` installs into a fresh temporary Maven repository, checks the installed POM metadata, main JAR, sources JAR and Javadoc JAR contents, then compiles and runs a clean Java 11 consumer against loopback. The consumer checks `contacts().find(123)` and `findAsync(123)` expose numeric id `123` directly, and checks two-page list iteration fetches page two only during `autoPagingIterable()`, exactly once.
+`mvn clean verify` runs JUnit 5 and parity checks (139 operations in each sync and async mode, 460 named cases), then attaches the sources and Javadoc JARs. `scripts/verify-consumer` installs into a fresh temporary Maven repository, checks the installed POM metadata, main JAR, sources JAR and Javadoc JAR contents, then compiles and runs a clean Java 11 consumer against loopback. The consumer checks `contacts().find(123)` and `findAsync(123)` expose numeric id `123` directly, and checks two-page list iteration fetches page two only during `autoPagingIterable()`, exactly once.
 
 When a workspace checkout of `docs/sdk/contract.md` is available, also check the parity manifest against the contract. Adjust the path to the contract for the checkout location:
 
@@ -36,7 +36,7 @@ When a workspace checkout of `docs/sdk/contract.md` is available, also check the
 scripts/parity ../docs/sdk/contract.md
 ```
 
-`scripts/parity` reads the classes and executed-case report produced by `mvn clean verify`. Expected output ends with `PARITY OK` and `operations=135/135 sync, 135/135 async; cases=452/452`.
+`scripts/parity` reads the classes and executed-case report produced by `mvn clean verify`. Expected output ends with `PARITY OK` and `operations=139/139 sync, 139/139 async; cases=460/460`.
 
 Inspect the three JARs before release if needed:
 

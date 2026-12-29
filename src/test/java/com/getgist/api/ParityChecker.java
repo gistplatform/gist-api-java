@@ -29,12 +29,13 @@ import java.util.regex.Pattern;
  * the compiled SDK classes and target/executed-cases.json produced by ExecutedCaseTracker.
  */
 final class ParityChecker {
-  static final int OPERATION_COUNT = 135;
-  static final int CASE_COUNT = 452;
+  static final int OPERATION_COUNT = 139;
+  static final int CASE_COUNT = 460;
   private static final List<CaseSlice> CASE_SLICES = Collections.unmodifiableList(Arrays.asList(
       new CaseSlice("CORE", 1, 132),
       new CaseSlice("RES", 1, 310),
-      new CaseSlice("RES", 311, 320)));
+      new CaseSlice("RES", 311, 320),
+      new CaseSlice("RES", 321, 328)));
   private static final String GIST_CLIENT = "com/getgist/api/GistClient";
   private static final String ECOMMERCE = "com/getgist/api/Ecommerce";
   private static final String RESOURCE = "com/getgist/api/Resource";
