@@ -69,6 +69,11 @@ public final class ConsumerCheck {
     AtomicInteger postFinds = new AtomicInteger();
     AtomicInteger postCreates = new AtomicInteger();
     AtomicInteger postUpdates = new AtomicInteger();
+    AtomicInteger postPreviews = new AtomicInteger();
+    AtomicInteger postPublishes = new AtomicInteger();
+    AtomicInteger postUnpublishes = new AtomicInteger();
+    AtomicInteger postStatusPreviews = new AtomicInteger();
+    AtomicInteger postStatusChanges = new AtomicInteger();
     String boardResponse = "{\"board\":{\"id\":3,\"name\":\"Feature requests\"}}";
     String roadmapPostResponse =
         "{\"post\":{\"id\":7,\"title\":\"Export filtered reports\","
@@ -89,6 +94,49 @@ public final class ConsumerCheck {
             + "\"body_html\":\"<p>Download the selected rows.</p>\","
             + "\"board_id\":null,\"assignee_id\":null},"
             + "\"live\":null,\"votes\":12}";
+    String postPreview =
+        "{\"post\":" + draftPost + ",\"status\":\"planned\",\"idea_status\":\"open\","
+            + "\"audience\":{\"news_center_id\":null,\"ideas_on\":true,\"roadmap_on\":true,"
+            + "\"show_considering\":false,\"site_live\":false},"
+            + "\"names\":[],\"image_alts\":[],\"links\":[],\"images\":0,"
+            + "\"review\":\"post-review-token-7\"}";
+    String publishedPost =
+        "{\"id\":7,\"idea_id\":42,\"state\":\"published\",\"version\":3,"
+            + "\"status\":\"planned\","
+            + "\"draft\":{\"title\":\"Export filtered report\","
+            + "\"body_html\":\"<p>Download the selected rows.</p>\","
+            + "\"board_id\":3,\"assignee_id\":5},"
+            + "\"live\":{\"title\":\"Export filtered report\","
+            + "\"body_html\":\"<p>Download the selected rows.</p>\","
+            + "\"board_id\":3,\"assignee_id\":5},"
+            + "\"votes\":12}";
+    String unpublishedPost =
+        "{\"id\":8,\"idea_id\":57,\"state\":\"unpublished\",\"version\":5,"
+            + "\"status\":\"in_progress\","
+            + "\"draft\":{\"title\":\"Scheduled exports\","
+            + "\"body_html\":\"<p>Run exports on a schedule.</p>\","
+            + "\"board_id\":3,\"assignee_id\":null},"
+            + "\"live\":{\"title\":\"Scheduled exports\","
+            + "\"body_html\":\"<p>Run exports on a schedule.</p>\","
+            + "\"board_id\":3,\"assignee_id\":null},"
+            + "\"votes\":8}";
+    String statusPreview =
+        "{\"topic_id\":57,\"idea\":\"planned\",\"next_idea\":\"planned\","
+            + "\"post\":\"in_progress\",\"next_post\":\"planned\","
+            + "\"state\":\"published\",\"live_title\":\"Scheduled exports\","
+            + "\"can_update_both\":true,\"notification\":\"followers\","
+            + "\"review\":\"status-review-token-8\",\"stops_release\":false,"
+            + "\"shared_release\":false}";
+    String changedStatusPost =
+        "{\"id\":8,\"idea_id\":57,\"state\":\"published\",\"version\":5,"
+            + "\"status\":\"planned\","
+            + "\"draft\":{\"title\":\"Scheduled exports\","
+            + "\"body_html\":\"<p>Run exports on a schedule.</p>\","
+            + "\"board_id\":3,\"assignee_id\":null},"
+            + "\"live\":{\"title\":\"Scheduled exports\","
+            + "\"body_html\":\"<p>Run exports on a schedule.</p>\","
+            + "\"board_id\":3,\"assignee_id\":null},"
+            + "\"votes\":8}";
     String insightResponse =
         "{\"insight\":{\"id\":42,\"origin\":\"external\",\"quote\":\"Export all results\","
             + "\"kind\":\"asked\",\"said_at\":\"2026-12-01T09:00:00.000Z\","
@@ -616,6 +664,58 @@ public final class ConsumerCheck {
         respond(exchange, 200, "{\"post\":" + updatedPost + "}");
       } else {
         respond(exchange, 404, "{\"errors\":[\"unexpected post request\"]}");
+      }
+    });
+    server.createContext("/posts/7/preview", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("POST".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && "{\"version\":2,\"status\":\"planned\"}".equals(body)) {
+        postPreviews.incrementAndGet();
+        respond(exchange, 200, "{\"preview\":" + postPreview + "}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected post preview request\"]}");
+      }
+    });
+    server.createContext("/posts/7/publish", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("POST".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && ("{\"version\":2,\"status\":\"planned\","
+              + "\"review\":\"post-review-token-7\"}").equals(body)) {
+        postPublishes.incrementAndGet();
+        respond(exchange, 200, "{\"post\":" + publishedPost + "}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected post publish request\"]}");
+      }
+    });
+    server.createContext("/posts/8", exchange -> {
+      String path = exchange.getRequestURI().getPath();
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("POST".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && "/posts/8/unpublish".equals(path)
+          && "{\"version\":4}".equals(body)) {
+        postUnpublishes.incrementAndGet();
+        respond(exchange, 200, "{\"post\":" + unpublishedPost + "}");
+      } else if ("POST".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && "/posts/8/status_preview".equals(path)
+          && "{\"version\":4,\"status\":\"planned\",\"update_both\":false}".equals(body)) {
+        postStatusPreviews.incrementAndGet();
+        respond(exchange, 200, "{\"preview\":" + statusPreview + "}");
+      } else if ("POST".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && "/posts/8/change_status".equals(path)
+          && ("{\"version\":4,\"status\":\"planned\",\"update_both\":false,"
+              + "\"review\":\"status-review-token-8\"}").equals(body)) {
+        postStatusChanges.incrementAndGet();
+        respond(exchange, 200, "{\"post\":" + changedStatusPost + "}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected post action request\"]}");
       }
     });
     server.createContext("/posts", exchange -> {
@@ -1252,13 +1352,100 @@ public final class ConsumerCheck {
             "posts.updateAsync returned " + updatedAsync);
         check(postUpdates.get() == 2,
             "expected two PATCH /posts/7 requests, got " + postUpdates.get());
+        Map<String, Object> postPreviewAttrs = new LinkedHashMap<>();
+        postPreviewAttrs.put("version", 2);
+        postPreviewAttrs.put("status", "planned");
+        JsonNode postPreviewResult = client.posts().preview(7, postPreviewAttrs);
+        check("post-review-token-7".equals(postPreviewResult.path("review").asText())
+                && "planned".equals(postPreviewResult.path("status").asText())
+                && "open".equals(postPreviewResult.path("idea_status").asText())
+                && "draft".equals(postPreviewResult.path("post").path("state").asText())
+                && !postPreviewResult.has("preview"),
+            "posts.preview returned " + postPreviewResult);
+        JsonNode postPreviewAsyncResult = client.posts().previewAsync(7, postPreviewAttrs)
+            .get(5, TimeUnit.SECONDS);
+        check("post-review-token-7".equals(postPreviewAsyncResult.path("review").asText())
+                && !postPreviewAsyncResult.has("preview"),
+            "posts.previewAsync returned " + postPreviewAsyncResult);
+        check(postPreviews.get() == 2,
+            "expected two POST /posts/7/preview requests, got " + postPreviews.get());
+        Map<String, Object> publishAttrs = new LinkedHashMap<>(postPreviewAttrs);
+        publishAttrs.put("review", postPreviewResult.get("review").asText());
+        JsonNode published = client.posts().publish(7, publishAttrs);
+        check("published".equals(published.path("state").asText())
+                && published.path("version").asInt() == 3
+                && "Export filtered report".equals(
+                    published.path("live").path("title").asText())
+                && !published.has("post"),
+            "posts.publish returned " + published);
+        JsonNode publishedAsync = client.posts().publishAsync(7, publishAttrs)
+            .get(5, TimeUnit.SECONDS);
+        check("published".equals(publishedAsync.path("state").asText())
+                && publishedAsync.path("version").asInt() == 3
+                && !publishedAsync.has("post"),
+            "posts.publishAsync returned " + publishedAsync);
+        check(postPublishes.get() == 2,
+            "expected two POST /posts/7/publish requests, got " + postPublishes.get());
+        Map<String, Object> unpublishAttrs = new LinkedHashMap<>();
+        unpublishAttrs.put("version", 4);
+        JsonNode unpublished = client.posts().unpublish(8, unpublishAttrs);
+        check("unpublished".equals(unpublished.path("state").asText())
+                && unpublished.path("version").asInt() == 5
+                && "in_progress".equals(unpublished.path("status").asText())
+                && !unpublished.has("post"),
+            "posts.unpublish returned " + unpublished);
+        JsonNode unpublishedAsync = client.posts().unpublishAsync(8, unpublishAttrs)
+            .get(5, TimeUnit.SECONDS);
+        check("unpublished".equals(unpublishedAsync.path("state").asText())
+                && unpublishedAsync.path("version").asInt() == 5
+                && !unpublishedAsync.has("post"),
+            "posts.unpublishAsync returned " + unpublishedAsync);
+        check(postUnpublishes.get() == 2,
+            "expected two POST /posts/8/unpublish requests, got " + postUnpublishes.get());
+        Map<String, Object> statusPreviewAttrs = new LinkedHashMap<>();
+        statusPreviewAttrs.put("version", 4);
+        statusPreviewAttrs.put("status", "planned");
+        statusPreviewAttrs.put("update_both", false);
+        JsonNode statusPreviewResult = client.posts().statusPreview(8, statusPreviewAttrs);
+        check("status-review-token-8".equals(statusPreviewResult.path("review").asText())
+                && "planned".equals(statusPreviewResult.path("next_post").asText())
+                && "published".equals(statusPreviewResult.path("state").asText())
+                && statusPreviewResult.path("can_update_both").asBoolean()
+                && !statusPreviewResult.has("preview"),
+            "posts.statusPreview returned " + statusPreviewResult);
+        JsonNode statusPreviewAsyncResult = client.posts().statusPreviewAsync(8, statusPreviewAttrs)
+            .get(5, TimeUnit.SECONDS);
+        check("status-review-token-8".equals(statusPreviewAsyncResult.path("review").asText())
+                && !statusPreviewAsyncResult.has("preview"),
+            "posts.statusPreviewAsync returned " + statusPreviewAsyncResult);
+        check(postStatusPreviews.get() == 2,
+            "expected two POST /posts/8/status_preview requests, got "
+                + postStatusPreviews.get());
+        Map<String, Object> postChangeAttrs = new LinkedHashMap<>(statusPreviewAttrs);
+        postChangeAttrs.put("review", statusPreviewResult.get("review").asText());
+        JsonNode changedStatus = client.posts().changeStatus(8, postChangeAttrs);
+        check("planned".equals(changedStatus.path("status").asText())
+                && changedStatus.path("version").asInt() == 5
+                && "published".equals(changedStatus.path("state").asText())
+                && !changedStatus.has("post"),
+            "posts.changeStatus returned " + changedStatus);
+        JsonNode changedStatusAsync = client.posts().changeStatusAsync(8, postChangeAttrs)
+            .get(5, TimeUnit.SECONDS);
+        check("planned".equals(changedStatusAsync.path("status").asText())
+                && changedStatusAsync.path("version").asInt() == 5
+                && !changedStatusAsync.has("post"),
+            "posts.changeStatusAsync returned " + changedStatusAsync);
+        check(postStatusChanges.get() == 2,
+            "expected two POST /posts/8/change_status requests, got "
+                + postStatusChanges.get());
       }
       System.out.println("CONSUMER CHECK OK: id=123 sync/async, ticket reads, search, writes, "
           + "activity, linking and deletion, ideas reads, writes and reviewed status changes, "
           + "idea issue discovery, search, linking, creation, sync, refresh, status events "
           + "and unlinking sync/async, insights list, find, create, update, extract and "
           + "extraction sync/async, boards list and find sync/async, roadmap list and find "
-          + "sync/async, posts list, find, create and update sync/async, lazy page two "
+          + "sync/async, posts list, find, create, update, preview, publish, unpublish, "
+          + "status preview and status change sync/async, lazy page two "
           + "fetched once, java=" + System.getProperty("java.version"));
     } finally {
       server.stop(0);

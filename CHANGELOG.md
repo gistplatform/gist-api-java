@@ -15,7 +15,7 @@
 - List, find, capture and correct insights with synchronous and asynchronous methods.
 - Submit confirmed transcripts for extraction and retrieve extractions with synchronous and asynchronous methods.
 - List Feedback boards and live public roadmap entries and retrieve a board or live post by ID with synchronous and asynchronous methods.
-- List, find, create and update private Feedback posts with synchronous and asynchronous methods.
+- List, find, create and update private Feedback posts and preview, publish, unpublish or change their status with synchronous and asynchronous methods.
 
 ## 1.0.0 (2026-12-19)
 

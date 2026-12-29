@@ -1,5 +1,5 @@
 {
-  "contract_sha256": "9b7f8731539df75a1ea8dd04a87520bde4309975a6e1d658b89b804d522815a3",
+  "contract_sha256": "6653e4f72664f3668dfffb7956f20d86c27471b21f102684eea9c341cbec78b4",
   "operations": [
     "client.token_info",
     "contacts.list",
@@ -183,7 +183,12 @@
     "posts.list",
     "posts.find",
     "posts.create",
-    "posts.update"
+    "posts.update",
+    "posts.preview",
+    "posts.publish",
+    "posts.unpublish",
+    "posts.status_preview",
+    "posts.change_status"
   ],
   "cases": [
     "CORE-001",
@@ -733,7 +738,17 @@
     "RES-413",
     "RES-414",
     "RES-415",
-    "RES-416"
+    "RES-416",
+    "RES-417",
+    "RES-418",
+    "RES-419",
+    "RES-420",
+    "RES-421",
+    "RES-422",
+    "RES-423",
+    "RES-424",
+    "RES-425",
+    "RES-426"
   ],
   "operation_tests": {
     "client.token_info": [
@@ -1284,6 +1299,21 @@
     ],
     "posts.update": [
       "PostsTest::updateReplacesFullVersionedDraftAndUnwrapsPostEnvelope"
+    ],
+    "posts.preview": [
+      "PostsTest::previewPostsVersionedStatusAndUnwrapsReviewWithoutPublishing"
+    ],
+    "posts.publish": [
+      "PostsTest::publishAppliesReviewedVersionAndUnwrapsPublishedPost"
+    ],
+    "posts.unpublish": [
+      "PostsTest::unpublishVersionedPostAndUnwrapsUnpublishedPost"
+    ],
+    "posts.status_preview": [
+      "PostsTest::statusPreviewPreservesExplicitFalseUpdateBothAndUnwrapsPreview"
+    ],
+    "posts.change_status": [
+      "PostsTest::changeStatusAppliesCallerApprovedChangeAndUnwrapsUpdatedPost"
     ]
   }
 }

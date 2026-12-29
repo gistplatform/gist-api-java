@@ -1,6 +1,6 @@
 # gist-api-java
 
-A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents, article redirects, ticket types, ticket states, tickets, ticket writes, private ticket activity and ticket linking, sharing and deletion, ideas and reviewed idea status changes, idea issue discovery, linking, creation, sync, refresh, status events and unlinking, insight listing, capture and edits, transcript extraction and retrieval, feedback boards, public roadmap and private posts, news, file uploads and ecommerce.
+A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents, article redirects, ticket types, ticket states, tickets, ticket writes, private ticket activity and ticket linking, sharing and deletion, ideas and reviewed idea status changes, idea issue discovery, linking, creation, sync, refresh, status events and unlinking, insight listing, capture and edits, transcript extraction and retrieval, feedback boards, public roadmap, private posts with reviewed publishing and status changes, news, file uploads and ecommerce.
 
 Resource methods return Jackson `JsonNode` values: the API's JSON with its outer wrapper removed where the resource method identifies one. List methods return a `Page` (see [Pagination](#pagination)). Every synchronous operation has a `CompletableFuture` counterpart with an `Async` suffix. Attributes and filters are passed as `Map<String, ?>` with literal API field names; caller input is never mutated.
 
@@ -123,7 +123,7 @@ The HTTP client does not follow redirects or perform hidden transport retries; t
 
 ## Authentication
 
-Use an API key from the Gist dashboard: [Settings → API key](https://app.getgist.com/projects/_/settings/api-key). Full API keys work on every endpoint. Read-only API keys allow GET requests (except `posts.list` and `posts.find`, which they deny with `403`) and the allowlisted POST searches `conversations.search`, `tickets.search` and `ideaIssues.search`; POST, PATCH and DELETE calls outside the server allowlist (including `contacts.batchCreate`, `assets.upload`, `posts.create`, `posts.update`, tag writes and `conversations.untag`) return `403` (`PermissionError`).
+Use an API key from the Gist dashboard: [Settings → API key](https://app.getgist.com/projects/_/settings/api-key). Full API keys work on every endpoint. Read-only API keys allow GET requests (except `posts.list` and `posts.find`, which they deny with `403`) and the allowlisted POST searches `conversations.search`, `tickets.search` and `ideaIssues.search`; POST, PATCH and DELETE calls outside the server allowlist (including `contacts.batchCreate`, `assets.upload`, `posts.create`, `posts.update`, `posts.preview`, `posts.publish`, `posts.unpublish`, `posts.statusPreview`, `posts.changeStatus`, tag writes and `conversations.untag`) return `403` (`PermissionError`).
 
 OAuth access tokens work only on the resources an app's scopes cover; elsewhere the API returns `401` (`AuthenticationError`). The SDK only sends the bearer token; OAuth grants and token refresh are outside the SDK.
 
@@ -149,7 +149,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `insights.create`, `insights.update` | Yes with `write_insights` scope |
 | `insights.extract`, `insights.extraction` | No: API key only (full workspace key; read-only keys get 403) |
 | `boards.list`, `boards.find`, `roadmap.list`, `roadmap.find` | Yes with `read_ideas` scope |
-| `posts.list`, `posts.find`, `posts.create`, `posts.update` | Yes with `publish_feedback` scope; full workspace API keys only (read-only keys get 403 even on GET) |
+| `posts.list`, `posts.find`, `posts.create`, `posts.update`, `posts.preview`, `posts.publish`, `posts.unpublish`, `posts.statusPreview`, `posts.changeStatus` | Yes with `publish_feedback` scope; full workspace API keys only (read-only keys get 403 even on GET) |
 | `client.tokenInfo` | Yes, with any valid token |
 | Subscription types, segments, forms, campaigns, companies, company properties, notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news and ecommerce | No: API key only |
 
@@ -958,11 +958,55 @@ draft.put("board_id", null);
 draft.put("assignee_id", null);
 draft.put("version", 1);
 JsonNode updated = client.posts().update(7, draft);
+
+// Preview version 2, inspect the proposed publication and require explicit human approval first.
+Map<String, Object> previewAttrs = new LinkedHashMap<>();
+previewAttrs.put("version", 2);
+previewAttrs.put("status", "planned");
+JsonNode publicationPreview = client.posts().preview(7, previewAttrs);
+publicationPreview.fieldNames().forEachRemaining(key -> {
+  if (!key.equals("review")) {
+    System.out.println(key + " = " + publicationPreview.get(key));
+  }
+});
+java.util.Scanner input = new java.util.Scanner(System.in);
+System.out.print("Publish this version? [y/N] ");
+if (input.hasNextLine() && input.nextLine().trim().equalsIgnoreCase("y")) {
+  Map<String, Object> publishAttrs = new LinkedHashMap<>(previewAttrs);
+  publishAttrs.put("review", publicationPreview.get("review").asText());
+  JsonNode publishedPost = client.posts().publish(7, publishAttrs);
+}
+
+// Unpublish an explicitly versioned post independently; get explicit approval first.
+System.out.print("Unpublish this post? [y/N] ");
+if (input.hasNextLine() && input.nextLine().trim().equalsIgnoreCase("y")) {
+  JsonNode unpublishedPost = client.posts().unpublish(8, Map.of("version", 4));
+}
+
+// Preview a status change with update_both false, inspect it, then get separate approval.
+Map<String, Object> statusPreviewAttrs = new LinkedHashMap<>();
+statusPreviewAttrs.put("version", 4);
+statusPreviewAttrs.put("status", "planned");
+statusPreviewAttrs.put("update_both", false);
+JsonNode statusPreview = client.posts().statusPreview(8, statusPreviewAttrs);
+statusPreview.fieldNames().forEachRemaining(key -> {
+  if (!key.equals("review")) {
+    System.out.println(key + " = " + statusPreview.get(key));
+  }
+});
+System.out.print("Change this status? [y/N] ");
+if (input.hasNextLine() && input.nextLine().trim().equalsIgnoreCase("y")) {
+  Map<String, Object> changeAttrs = new LinkedHashMap<>(statusPreviewAttrs);
+  changeAttrs.put("review", statusPreview.get("review").asText());
+  JsonNode changedStatusPost = client.posts().changeStatus(8, changeAttrs);
+}
 ```
 
 `posts.list` sends `GET /posts` and returns a `Page` of `posts` records with `pages` metadata. Optional `state` (`draft`, `published` or `unpublished`), `idea_id` and `page`/`per_page` filters stay on `nextPage()`/`nextPageAsync()`/`autoPagingIterable()` links; `total_count` stays on the wire. Posts contain `id`, `idea_id`, `state`, integer `version`, `status`, separate `draft` and `live` objects (`title`, `body_html`, `board_id`, `assignee_id`; `live` is null until published) and `votes`; unknown response fields are preserved. `posts.find(id)` sends `GET /posts/{id}` and unwraps the `post` envelope for draft or published posts. `posts.create(attrs)` sends one `POST /posts` with the literal flat attributes and unwraps `post`; callers send only `idea_id` to create a draft. A second create for the same idea gets plain `ApiError` with status `409`, code `not_valid`, field `post` and message `Feedback changed or already exists`, and never updates the existing post. `posts.update(id, attrs)` sends one `PATCH /posts/{id}` with the complete flat draft (`title`, `body_html`, `board_id`, `assignee_id`, integer `version`) and unwraps `post`; explicit JSON `null` clears `board_id` or `assignee_id`, and a stale version gets the same `409` conflict. Use a mutable map such as `LinkedHashMap` when a body needs a `null` value because `Map.of` rejects nulls.
 
-All four calls require `publish_feedback` or a full workspace API key; read-only keys are denied even on GET (`403` `PermissionError` `Feedback access denied`, while writes blocked by the read-only guard use `This API key is read only`). The server enforces `state`, `idea_id`, `version` and draft validation (`422` `UnprocessableEntityError`), malformed path IDs (`422`), missing, hidden or unavailable posts and portals (`404` `NotFoundError` `Couldn't find Post`), and missing credentials (`401` `AuthenticationError`). Callers' attributes pass through literally with no local business validation; local path IDs reject missing, blank, `.` and `..` before I/O and are percent-encoded once. Reads follow the shared GET retry rules; writes retry only `429` and pre-connection failures, never after an uncertain response, read timeout, reset or `5xx`. Page links follow the configured base URL only, never prefetch, and stop `autoPagingIterable()` when a link repeats. Publication actions are not exposed yet. Every call has an `Async` counterpart returning `CompletableFuture`.
+`posts.preview(id, attrs)` sends `POST /posts/{id}/preview` with flat integer `version` and `status` and unwraps `preview`; it performs no write and returns the draft snapshot, status, audience, warning fields and caller-owned `review`. Inspect the preview and obtain separate explicit human approval for that exact version, status and review before calling `posts.publish(id, attrs)`, which sends the same `version` and `status` plus the caller-supplied `review` and unwraps `post`; a stale or mismatched review or version gets plain `ApiError` `409` and never publishes. `posts.unpublish(id, attrs)` is independent of preview: require explicit approval, send `POST /posts/{id}/unpublish` with `version` only and unwrap `post`; never replay it after a timeout or uncertain response. `posts.statusPreview(id, attrs)` sends `POST /posts/{id}/status_preview` with `version`, `status` and optional strict boolean `update_both` and unwraps `preview` without writing; explicit `update_both: false` is preserved and never omitted, and `update_both: true` needs a live post with sync disabled. `posts.changeStatus(id, attrs)` repeats the same `version`, `status` and `update_both` plus the caller-supplied `review` from that approved preview and unwraps the updated `post`; a stale or mismatched review or version gets `409` without refreshing the preview or writing. The SDK never infers approval, review, version, status or `update_both`, and never chains preview to publish or change status.
+
+All nine calls require `publish_feedback` or a full workspace API key; read-only keys are denied even on GET (`403` `PermissionError` `Feedback access denied`, while writes blocked by the read-only guard use `This API key is read only`). The server enforces `state`, `idea_id`, `version` and draft validation (`422` `UnprocessableEntityError`), malformed path IDs (`422`), missing, hidden or unavailable posts and portals (`404` `NotFoundError` `Couldn't find Post`), `409` conflicts, and missing credentials (`401` `AuthenticationError`). Callers' attributes pass through literally with no local business validation; local path IDs reject missing, blank, `.` and `..` before I/O and are percent-encoded once. Reads follow the shared GET retry rules; all writes retry only `429` and pre-connection failures, never after an uncertain response, read timeout, reset or `5xx`, and no write is replayed. Page links follow the configured base URL only, never prefetch, and stop `autoPagingIterable()` when a link repeats. Every call has an `Async` counterpart returning `CompletableFuture`.
 
 ## Assets
 
@@ -1240,7 +1284,7 @@ From the SDK checkout, with a JDK 11+ and Maven on `PATH`:
 mvn clean verify
 ```
 
-This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 183 operations in both synchronous and `Async` form and 548 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
+This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 188 operations in both synchronous and `Async` form and 558 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
 
 ```sh
 scripts/parity

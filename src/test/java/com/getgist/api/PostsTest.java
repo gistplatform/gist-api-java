@@ -87,6 +87,50 @@ class PostsTest {
           + "\"body_html\":\"<p>Download the selected rows.</p>\","
           + "\"board_id\":null,\"assignee_id\":null},"
           + "\"live\":null,\"votes\":12}";
+  private static final String PUBLISHED_POST =
+      "{\"id\":7,\"idea_id\":42,\"state\":\"published\",\"version\":3,"
+          + "\"status\":\"planned\","
+          + "\"draft\":{\"title\":\"Export filtered report\","
+          + "\"body_html\":\"<p>Download the selected rows.</p>\","
+          + "\"board_id\":3,\"assignee_id\":5},"
+          + "\"live\":{\"title\":\"Export filtered report\","
+          + "\"body_html\":\"<p>Download the selected rows.</p>\","
+          + "\"board_id\":3,\"assignee_id\":5},"
+          + "\"votes\":12}";
+  private static final String UNPUBLISHED_POST =
+      "{\"id\":8,\"idea_id\":57,\"state\":\"unpublished\",\"version\":5,"
+          + "\"status\":\"in_progress\","
+          + "\"draft\":{\"title\":\"Scheduled exports\","
+          + "\"body_html\":\"<p>Run exports on a schedule.</p>\","
+          + "\"board_id\":3,\"assignee_id\":null},"
+          + "\"live\":{\"title\":\"Scheduled exports\","
+          + "\"body_html\":\"<p>Run exports on a schedule.</p>\","
+          + "\"board_id\":3,\"assignee_id\":null},"
+          + "\"votes\":8}";
+  private static final String CHANGED_STATUS_POST =
+      "{\"id\":8,\"idea_id\":57,\"state\":\"published\",\"version\":5,"
+          + "\"status\":\"planned\","
+          + "\"draft\":{\"title\":\"Scheduled exports\","
+          + "\"body_html\":\"<p>Run exports on a schedule.</p>\","
+          + "\"board_id\":3,\"assignee_id\":null},"
+          + "\"live\":{\"title\":\"Scheduled exports\","
+          + "\"body_html\":\"<p>Run exports on a schedule.</p>\","
+          + "\"board_id\":3,\"assignee_id\":null},"
+          + "\"votes\":8}";
+  private static final String POST_PREVIEW =
+      "{\"post\":" + DRAFT_POST
+          + ",\"status\":\"planned\",\"idea_status\":\"open\","
+          + "\"audience\":{\"news_center_id\":null,\"ideas_on\":true,\"roadmap_on\":true,"
+          + "\"show_considering\":false,\"site_live\":false},"
+          + "\"names\":[],\"image_alts\":[],\"links\":[],\"images\":0,"
+          + "\"review\":\"post-review-token-7\"}";
+  private static final String STATUS_PREVIEW =
+      "{\"topic_id\":57,\"idea\":\"planned\",\"next_idea\":\"planned\","
+          + "\"post\":\"in_progress\",\"next_post\":\"planned\","
+          + "\"state\":\"published\",\"live_title\":\"Scheduled exports\","
+          + "\"can_update_both\":true,\"notification\":\"followers\","
+          + "\"review\":\"status-review-token-8\",\"stops_release\":false,"
+          + "\"shared_release\":false}";
   private static final String READ_ONLY = "sk-gist-read-only";
   private static final String OAUTH_DENIED = "oauth-no-publish";
   private static final String MISSING_TOKEN = "missing-token";
@@ -287,6 +331,20 @@ class PostsTest {
   private static void assertNoPublicationRequests() {
     server.verify(0, anyRequestedFor(urlMatching(
         ".*/(preview|publish|unpublish|status_preview|change_status)(/.*)?$")));
+  }
+
+  private static void assertPublicationOnly(String action, int expectedRequests) {
+    server.verify(0, getRequestedFor(anyUrl()));
+    server.verify(0, patchRequestedFor(anyUrl()));
+    for (String other : List.of(
+        "preview", "publish", "unpublish", "status_preview", "change_status")) {
+      if (!other.equals(action)) {
+        server.verify(0, postRequestedFor(urlMatching(".*/" + other + "$")));
+      }
+    }
+    server.verify(0, anyRequestedFor(urlMatching(".*\\?.*")));
+    server.verify(expectedRequests, postRequestedFor(anyUrl()));
+    server.verify(expectedRequests, anyRequestedFor(anyUrl()));
   }
 
   @Test
@@ -1200,6 +1258,1800 @@ class PostsTest {
     server.verify(0, postRequestedFor(anyUrl()));
     assertNoPublicationRequests();
     server.verify(24, anyRequestedFor(anyUrl()));
+  }
+
+  @Test
+  @Tag("RES-417")
+  void previewPostsVersionedStatusAndUnwrapsReviewWithoutPublishing() throws Exception {
+    String path = "/posts/7/preview";
+    String payload = "{\"version\":2,\"status\":\"planned\"}";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(payload))
+        .willReturn(aResponse().withStatus(200).withBody(
+            "{\"preview\":" + POST_PREVIEW + ",\"extra\":\"ignored\"}")));
+    Map<String, Object> attrs = TestSupport.map("version", 2, "status", "planned");
+    Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
+    try (GistClient client = client()) {
+      for (boolean async : new boolean[] {false, true}) {
+        JsonNode preview = async
+            ? await(client.posts().previewAsync(7, attrs))
+            : client.posts().preview(7, attrs);
+        assertJson(POST_PREVIEW, preview);
+        assertNull(preview.get("preview"));
+        assertNull(preview.get("extra"));
+        assertEquals("post-review-token-7", preview.get("review").asText());
+        assertJson(DRAFT_POST, preview.get("post"));
+        assertEquals("planned", preview.get("status").asText());
+        assertEquals("open", preview.get("idea_status").asText());
+        assertEquals(0, preview.get("images").asInt());
+        assertEquals(0, preview.get("names").size());
+        assertTrue(preview.get("audience").get("ideas_on").asBoolean());
+        assertFalse(preview.get("audience").get("site_live").asBoolean());
+      }
+    }
+    assertEquals(snapshot, attrs);
+    assertEquals(2, attrs.size());
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(payload))
+        .withHeader("Authorization", equalTo("Bearer " + TestSupport.TOKEN))
+        .withHeader("Content-Type", equalTo("application/json")));
+    assertPublicationOnly("preview", 2);
+  }
+
+  @Test
+  @Tag("RES-418")
+  void previewValidatesIdsEncodesPathsEnforcesPermissionsAndRetriesWrites() throws Exception {
+    String path = "/posts/7/preview";
+    String encodedPath = "/posts/p%2F1%20%2B%40%2Ev1/preview";
+    String previewPayload = "{\"version\":2,\"status\":\"planned\"}";
+    server.stubFor(post(urlEqualTo(encodedPath))
+        .withRequestBody(equalTo(previewPayload))
+        .willReturn(aResponse().withStatus(422).withBody(INVALID_RECORD)));
+    List<String> invalidPayloads = List.of(
+        "{\"status\":\"planned\"}",
+        "{\"version\":\"2\",\"status\":\"planned\"}",
+        "{\"version\":2,\"status\":\"planned\",\"review\":\"post-review-token-7\"}",
+        "{\"version\":2,\"status\":\"blocked\"}");
+    for (String invalidPayload : invalidPayloads) {
+      server.stubFor(post(urlEqualTo(path))
+          .withRequestBody(equalTo(invalidPayload))
+          .willReturn(aResponse().withStatus(422).withBody(INVALID_RECORD)));
+    }
+    String stalePayload = "{\"version\":1,\"status\":\"planned\"}";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(stalePayload))
+        .willReturn(aResponse().withStatus(409).withBody(CONFLICT)));
+    server.stubFor(post(urlEqualTo("/posts/99/preview"))
+        .withRequestBody(equalTo(previewPayload))
+        .willReturn(aResponse().withStatus(404).withBody(NOT_FOUND)));
+    String permissionPayload = "{\"version\":5,\"status\":\"planned\"}";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(permissionPayload))
+        .withHeader("Authorization", equalTo("Bearer " + READ_ONLY))
+        .willReturn(aResponse().withStatus(403).withBody(READ_ONLY_ERROR)));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(permissionPayload))
+        .withHeader("Authorization", equalTo("Bearer " + OAUTH_DENIED))
+        .willReturn(aResponse().withStatus(403).withBody(FORBIDDEN)));
+    String retryPayload = "{\"version\":6,\"status\":\"planned\"}";
+    String retryScenario = "posts-preview-429";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs(STARTED)
+        .willSetStateTo("sync-success")
+        .willReturn(aResponse().withStatus(429).withBody(RATE_LIMITED)));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs("sync-success")
+        .willSetStateTo("async-rate")
+        .willReturn(aResponse().withStatus(200).withBody("{\"preview\":" + POST_PREVIEW + "}")));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs("async-rate")
+        .willSetStateTo("async-success")
+        .willReturn(aResponse().withStatus(429).withBody(RATE_LIMITED)));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs("async-success")
+        .willReturn(aResponse().withStatus(200).withBody("{\"preview\":" + POST_PREVIEW + "}")));
+    String failPayload = "{\"version\":7,\"status\":\"planned\"}";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(failPayload))
+        .willReturn(aResponse().withStatus(503).withBody(UNAVAILABLE)));
+    Map<String, Object> baseAttrs = TestSupport.map("version", 2, "status", "planned");
+    Map<String, Object> invalidMissingVersion = TestSupport.map("status", "planned");
+    Map<String, Object> invalidStringVersion = TestSupport.map("version", "2", "status", "planned");
+    Map<String, Object> invalidExtraReview = TestSupport.map(
+        "version", 2, "status", "planned", "review", "post-review-token-7");
+    Map<String, Object> invalidStatus = TestSupport.map("version", 2, "status", "blocked");
+    Map<String, Object> staleAttrs = TestSupport.map("version", 1, "status", "planned");
+    Map<String, Object> permissionAttrs = TestSupport.map("version", 5, "status", "planned");
+    Map<String, Object> retryAttrs = TestSupport.map("version", 6, "status", "planned");
+    Map<String, Object> failAttrs = TestSupport.map("version", 7, "status", "planned");
+    TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+    try (GistClient client = client();
+        GistClient readOnly = client(READ_ONLY, 0, pause);
+        GistClient oauth = client(OAUTH_DENIED, 0, pause);
+        GistClient retrying = client(TestSupport.TOKEN, 2, pause)) {
+      for (boolean async : new boolean[] {false, true}) {
+        for (Object invalid : new Object[] {null, "", " "}) {
+          assertLocalFailure(
+              async,
+              () -> client.posts().preview(invalid, baseAttrs),
+              () -> client.posts().previewAsync(invalid, baseAttrs),
+              "id is required");
+        }
+        for (String invalid : new String[] {".", ".."}) {
+          assertLocalFailure(
+              async,
+              () -> client.posts().preview(invalid, baseAttrs),
+              () -> client.posts().previewAsync(invalid, baseAttrs),
+              "id is invalid");
+        }
+
+        Throwable encoded = callFailure(
+            async,
+            () -> client.posts().preview("p/1 +@.v1", baseAttrs),
+            () -> client.posts().previewAsync("p/1 +@.v1", baseAttrs));
+        assertApiError(
+            encoded, UnprocessableEntityError.class, 422, "invalid_record",
+            "Invalid Feedback parameters", INVALID_RECORD);
+
+        for (Map<String, Object> invalid : List.of(
+            invalidMissingVersion, invalidStringVersion, invalidExtraReview, invalidStatus)) {
+          Throwable failure = callFailure(
+              async,
+              () -> client.posts().preview(7, invalid),
+              () -> client.posts().previewAsync(7, invalid));
+          assertApiError(
+              failure, UnprocessableEntityError.class, 422, "invalid_record",
+              "Invalid Feedback parameters", INVALID_RECORD);
+        }
+
+        Throwable stale = callFailure(
+            async,
+            () -> retrying.posts().preview(7, staleAttrs),
+            () -> retrying.posts().previewAsync(7, staleAttrs));
+        ApiError staleError = assertInstanceOf(ApiError.class, stale);
+        assertApiError(
+            stale, ApiError.class, 409, "not_valid",
+            "Feedback changed or already exists", CONFLICT);
+        assertEquals(1, staleError.getErrors().size());
+        assertEquals("post", staleError.getErrors().get(0).get("field").asText());
+        assertTrue(staleError.getErrors().get(0).get("value").isNull());
+        assertTrue(pause.delays.isEmpty());
+        assertNoSecrets(stale.getMessage(), TestSupport.TOKEN);
+
+        Throwable missing = callFailure(
+            async,
+            () -> client.posts().preview(99, baseAttrs),
+            () -> client.posts().previewAsync(99, baseAttrs));
+        NotFoundError notFound = assertInstanceOf(NotFoundError.class, missing);
+        assertApiError(
+            missing, NotFoundError.class, 404, "not_found",
+            "Couldn't find Post", NOT_FOUND);
+        assertTrue(notFound.getErrors().get(0).get("field").isNull());
+        assertTrue(notFound.getErrors().get(0).get("value").isNull());
+
+        Throwable readonlyFailure = callFailure(
+            async,
+            () -> readOnly.posts().preview(7, permissionAttrs),
+            () -> readOnly.posts().previewAsync(7, permissionAttrs));
+        assertApiError(
+            readonlyFailure, PermissionError.class, 403, "action_forbidden",
+            "This API key is read only", READ_ONLY_ERROR);
+        assertNoSecrets(readonlyFailure.getMessage(), READ_ONLY);
+
+        Throwable oauthFailure = callFailure(
+            async,
+            () -> oauth.posts().preview(7, permissionAttrs),
+            () -> oauth.posts().previewAsync(7, permissionAttrs));
+        assertApiError(
+            oauthFailure, PermissionError.class, 403, "action_forbidden",
+            "Feedback access denied", FORBIDDEN);
+        assertNoSecrets(oauthFailure.getMessage(), OAUTH_DENIED);
+
+        pause.clear();
+        JsonNode retried = async
+            ? await(retrying.posts().previewAsync(7, retryAttrs))
+            : retrying.posts().preview(7, retryAttrs);
+        assertJson(POST_PREVIEW, retried);
+        assertEquals(1, pause.delays.size());
+        assertEquals(Duration.ofSeconds(1), pause.delays.get(0));
+        pause.clear();
+
+        Throwable failedFailure = callFailure(
+            async,
+            () -> retrying.posts().preview(7, failAttrs),
+            () -> retrying.posts().previewAsync(7, failAttrs));
+        ServerError failedError = assertInstanceOf(ServerError.class, failedFailure);
+        assertEquals(Integer.valueOf(503), failedError.getStatus());
+        assertEquals("Unavailable", failedError.getMessage());
+        assertTrue(pause.delays.isEmpty());
+        assertNoSecrets(failedError.getMessage(), TestSupport.TOKEN);
+      }
+      assertTrue(pause.delays.isEmpty());
+      for (GistClient instance : List.of(client, readOnly, oauth, retrying)) {
+        assertNoSecrets(instance.toString(), TestSupport.TOKEN, READ_ONLY, OAUTH_DENIED);
+        assertNoSecrets(instance.posts().toString(), TestSupport.TOKEN, READ_ONLY, OAUTH_DENIED);
+      }
+    }
+    Map<String, Object> timeoutAttrs = TestSupport.map("version", 8, "status", "planned");
+    for (boolean async : new boolean[] {false, true}) {
+      TestSupport.RecordingPause timeoutPause = new TestSupport.RecordingPause();
+      try (LocalHttpFixture fixture = LocalHttpFixture.stallHeaders()) {
+        try (GistClient timeoutClient =
+            TestSupport.clientBuilder(fixture.baseUrl(), 2, timeoutPause)
+                .readTimeout(Duration.ofMillis(150))
+                .build()) {
+          Throwable timeoutFailure = callFailure(
+              async,
+              () -> timeoutClient.posts().preview(7, timeoutAttrs),
+              () -> timeoutClient.posts().previewAsync(7, timeoutAttrs));
+          ConnectionError timeoutError = assertInstanceOf(ConnectionError.class, timeoutFailure);
+          assertNotNull(timeoutError.getCause());
+          assertTrue(
+              hasCause(timeoutError, SocketTimeoutException.class),
+              String.valueOf(timeoutError.getCause()));
+          assertNoSecrets(timeoutError.getMessage(), TestSupport.TOKEN);
+          assertTrue(timeoutPause.delays.isEmpty());
+        }
+        assertEquals(1, fixture.connectionCount());
+        assertEquals(1, fixture.requests().size());
+        assertTrue(fixture.requests().get(0).startsWith("POST /posts/7/preview "));
+      }
+    }
+    server.verify(2, postRequestedFor(urlEqualTo(encodedPath))
+        .withRequestBody(equalTo(previewPayload)));
+    for (String invalidPayload : invalidPayloads) {
+      assertWriteRequest(true, path, invalidPayload);
+    }
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(stalePayload))
+        .withHeader("Authorization", equalTo("Bearer " + TestSupport.TOKEN)));
+    server.verify(2, postRequestedFor(urlEqualTo("/posts/99/preview"))
+        .withRequestBody(equalTo(previewPayload)));
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(permissionPayload))
+        .withHeader("Authorization", equalTo("Bearer " + READ_ONLY)));
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(permissionPayload))
+        .withHeader("Authorization", equalTo("Bearer " + OAUTH_DENIED)));
+    server.verify(4, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .withHeader("Content-Type", equalTo("application/json")));
+    assertWriteRequest(true, path, failPayload);
+    assertPublicationOnly("preview", 24);
+  }
+
+  @Test
+  @Tag("RES-419")
+  void publishAppliesReviewedVersionAndUnwrapsPublishedPost() throws Exception {
+    String path = "/posts/7/publish";
+    String payload = "{\"version\":2,\"status\":\"planned\",\"review\":\"post-review-token-7\"}";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(payload))
+        .willReturn(aResponse().withStatus(200).withBody(
+            "{\"post\":" + PUBLISHED_POST + ",\"extra\":\"ignored\"}")));
+    Map<String, Object> attrs = TestSupport.map(
+        "version", 2, "status", "planned", "review", "post-review-token-7");
+    Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
+    try (GistClient client = client()) {
+      for (boolean async : new boolean[] {false, true}) {
+        JsonNode published = async
+            ? await(client.posts().publishAsync(7, attrs))
+            : client.posts().publish(7, attrs);
+        assertJson(PUBLISHED_POST, published);
+        assertNull(published.get("post"));
+        assertNull(published.get("extra"));
+        assertEquals("published", published.get("state").asText());
+        assertEquals(3, published.get("version").asInt());
+        assertEquals("planned", published.get("status").asText());
+        assertEquals(Json.parse(DRAFT_POST).get("draft"), published.get("live"));
+      }
+    }
+    assertEquals(snapshot, attrs);
+    assertEquals(3, attrs.size());
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(payload))
+        .withHeader("Authorization", equalTo("Bearer " + TestSupport.TOKEN))
+        .withHeader("Content-Type", equalTo("application/json")));
+    assertPublicationOnly("publish", 2);
+  }
+
+  @Test
+  @Tag("RES-420")
+  void publishRejectsStaleReviewsAndVersionsValidatesPermissionsAndRetriesWrites()
+      throws Exception {
+    String path = "/posts/7/publish";
+    String encodedPath = "/posts/p%2F1%20%2B%40%2Ev1/publish";
+    String publishPayload = "{\"version\":2,\"status\":\"planned\","
+        + "\"review\":\"post-review-token-7\"}";
+    server.stubFor(post(urlEqualTo(encodedPath))
+        .withRequestBody(equalTo(publishPayload))
+        .willReturn(aResponse().withStatus(422).withBody(INVALID_RECORD)));
+    List<String> invalidPayloads = List.of(
+        "{\"version\":2,\"status\":\"planned\"}",
+        "{\"version\":2,\"status\":\"planned\",\"review\":\"   \"}",
+        "{\"version\":2,\"status\":\"planned\",\"review\":\"post-review-token-7\",\"extra\":true}",
+        "{\"version\":\"2\",\"status\":\"planned\",\"review\":\"post-review-token-7\"}",
+        "{\"version\":2,\"status\":\"blocked\",\"review\":\"post-review-token-7\"}");
+    for (String invalidPayload : invalidPayloads) {
+      server.stubFor(post(urlEqualTo(path))
+          .withRequestBody(equalTo(invalidPayload))
+          .willReturn(aResponse().withStatus(422).withBody(INVALID_RECORD)));
+    }
+    List<String> conflictPayloads = List.of(
+        "{\"version\":2,\"status\":\"planned\",\"review\":\"stale-review\"}",
+        "{\"version\":1,\"status\":\"planned\",\"review\":\"post-review-token-7\"}",
+        "{\"version\":2,\"status\":\"in_progress\",\"review\":\"post-review-token-7\"}");
+    for (String conflictPayload : conflictPayloads) {
+      server.stubFor(post(urlEqualTo(path))
+          .withRequestBody(equalTo(conflictPayload))
+          .willReturn(aResponse().withStatus(409).withBody(CONFLICT)));
+    }
+    server.stubFor(post(urlEqualTo("/posts/99/publish"))
+        .withRequestBody(equalTo(publishPayload))
+        .willReturn(aResponse().withStatus(404).withBody(NOT_FOUND)));
+    String permissionPayload = "{\"version\":5,\"status\":\"planned\","
+        + "\"review\":\"post-review-token-7\"}";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(permissionPayload))
+        .withHeader("Authorization", equalTo("Bearer " + READ_ONLY))
+        .willReturn(aResponse().withStatus(403).withBody(READ_ONLY_ERROR)));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(permissionPayload))
+        .withHeader("Authorization", equalTo("Bearer " + OAUTH_DENIED))
+        .willReturn(aResponse().withStatus(403).withBody(FORBIDDEN)));
+    String retryPayload = "{\"version\":6,\"status\":\"planned\","
+        + "\"review\":\"post-review-token-7\"}";
+    String retryScenario = "posts-publish-429";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs(STARTED)
+        .willSetStateTo("sync-success")
+        .willReturn(aResponse().withStatus(429).withBody(RATE_LIMITED)));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs("sync-success")
+        .willSetStateTo("async-rate")
+        .willReturn(aResponse().withStatus(200).withBody("{\"post\":" + PUBLISHED_POST + "}")));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs("async-rate")
+        .willSetStateTo("async-success")
+        .willReturn(aResponse().withStatus(429).withBody(RATE_LIMITED)));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs("async-success")
+        .willReturn(aResponse().withStatus(200).withBody("{\"post\":" + PUBLISHED_POST + "}")));
+    String failPayload = "{\"version\":7,\"status\":\"planned\","
+        + "\"review\":\"post-review-token-7\"}";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(failPayload))
+        .willReturn(aResponse().withStatus(503).withBody(UNAVAILABLE)));
+    Map<String, Object> baseAttrs = TestSupport.map(
+        "version", 2, "status", "planned", "review", "post-review-token-7");
+    Map<String, Object> invalidMissingReview = TestSupport.map(
+        "version", 2, "status", "planned");
+    Map<String, Object> invalidBlankReview = TestSupport.map(
+        "version", 2, "status", "planned", "review", "   ");
+    Map<String, Object> invalidExtra = TestSupport.map(
+        "version", 2, "status", "planned", "review", "post-review-token-7",
+        "extra", true);
+    Map<String, Object> invalidStringVersion = TestSupport.map(
+        "version", "2", "status", "planned", "review", "post-review-token-7");
+    Map<String, Object> invalidStatus = TestSupport.map(
+        "version", 2, "status", "blocked", "review", "post-review-token-7");
+    Map<String, Object> staleReview = TestSupport.map(
+        "version", 2, "status", "planned", "review", "stale-review");
+    Map<String, Object> staleVersion = TestSupport.map(
+        "version", 1, "status", "planned", "review", "post-review-token-7");
+    Map<String, Object> mismatchStatus = TestSupport.map(
+        "version", 2, "status", "in_progress", "review", "post-review-token-7");
+    Map<String, Object> permissionAttrs = TestSupport.map(
+        "version", 5, "status", "planned", "review", "post-review-token-7");
+    Map<String, Object> retryAttrs = TestSupport.map(
+        "version", 6, "status", "planned", "review", "post-review-token-7");
+    Map<String, Object> failAttrs = TestSupport.map(
+        "version", 7, "status", "planned", "review", "post-review-token-7");
+    TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+    try (GistClient client = client();
+        GistClient readOnly = client(READ_ONLY, 0, pause);
+        GistClient oauth = client(OAUTH_DENIED, 0, pause);
+        GistClient retrying = client(TestSupport.TOKEN, 2, pause)) {
+      for (boolean async : new boolean[] {false, true}) {
+        for (Object invalid : new Object[] {null, "", " "}) {
+          assertLocalFailure(
+              async,
+              () -> client.posts().publish(invalid, baseAttrs),
+              () -> client.posts().publishAsync(invalid, baseAttrs),
+              "id is required");
+        }
+        for (String invalid : new String[] {".", ".."}) {
+          assertLocalFailure(
+              async,
+              () -> client.posts().publish(invalid, baseAttrs),
+              () -> client.posts().publishAsync(invalid, baseAttrs),
+              "id is invalid");
+        }
+
+        Throwable encoded = callFailure(
+            async,
+            () -> client.posts().publish("p/1 +@.v1", baseAttrs),
+            () -> client.posts().publishAsync("p/1 +@.v1", baseAttrs));
+        assertApiError(
+            encoded, UnprocessableEntityError.class, 422, "invalid_record",
+            "Invalid Feedback parameters", INVALID_RECORD);
+
+        for (Map<String, Object> invalid : List.of(
+            invalidMissingReview, invalidBlankReview, invalidExtra,
+            invalidStringVersion, invalidStatus)) {
+          Throwable failure = callFailure(
+              async,
+              () -> client.posts().publish(7, invalid),
+              () -> client.posts().publishAsync(7, invalid));
+          assertApiError(
+              failure, UnprocessableEntityError.class, 422, "invalid_record",
+              "Invalid Feedback parameters", INVALID_RECORD);
+        }
+
+        for (Map<String, Object> conflictAttrs : List.of(
+            staleReview, staleVersion, mismatchStatus)) {
+          Throwable conflictFailure = callFailure(
+              async,
+              () -> retrying.posts().publish(7, conflictAttrs),
+              () -> retrying.posts().publishAsync(7, conflictAttrs));
+          ApiError conflictError = assertInstanceOf(ApiError.class, conflictFailure);
+          assertApiError(
+              conflictFailure, ApiError.class, 409, "not_valid",
+              "Feedback changed or already exists", CONFLICT);
+          assertEquals(1, conflictError.getErrors().size());
+          assertEquals("post", conflictError.getErrors().get(0).get("field").asText());
+          assertTrue(conflictError.getErrors().get(0).get("value").isNull());
+          assertTrue(pause.delays.isEmpty());
+          assertNoSecrets(conflictFailure.getMessage(), TestSupport.TOKEN);
+        }
+
+        Throwable missing = callFailure(
+            async,
+            () -> client.posts().publish(99, baseAttrs),
+            () -> client.posts().publishAsync(99, baseAttrs));
+        NotFoundError notFound = assertInstanceOf(NotFoundError.class, missing);
+        assertApiError(
+            missing, NotFoundError.class, 404, "not_found",
+            "Couldn't find Post", NOT_FOUND);
+        assertTrue(notFound.getErrors().get(0).get("field").isNull());
+        assertTrue(notFound.getErrors().get(0).get("value").isNull());
+
+        Throwable readonlyFailure = callFailure(
+            async,
+            () -> readOnly.posts().publish(7, permissionAttrs),
+            () -> readOnly.posts().publishAsync(7, permissionAttrs));
+        assertApiError(
+            readonlyFailure, PermissionError.class, 403, "action_forbidden",
+            "This API key is read only", READ_ONLY_ERROR);
+        assertNoSecrets(readonlyFailure.getMessage(), READ_ONLY);
+
+        Throwable oauthFailure = callFailure(
+            async,
+            () -> oauth.posts().publish(7, permissionAttrs),
+            () -> oauth.posts().publishAsync(7, permissionAttrs));
+        assertApiError(
+            oauthFailure, PermissionError.class, 403, "action_forbidden",
+            "Feedback access denied", FORBIDDEN);
+        assertNoSecrets(oauthFailure.getMessage(), OAUTH_DENIED);
+
+        pause.clear();
+        JsonNode retried = async
+            ? await(retrying.posts().publishAsync(7, retryAttrs))
+            : retrying.posts().publish(7, retryAttrs);
+        assertJson(PUBLISHED_POST, retried);
+        assertEquals(1, pause.delays.size());
+        assertEquals(Duration.ofSeconds(1), pause.delays.get(0));
+        pause.clear();
+
+        Throwable failedFailure = callFailure(
+            async,
+            () -> retrying.posts().publish(7, failAttrs),
+            () -> retrying.posts().publishAsync(7, failAttrs));
+        ServerError failedError = assertInstanceOf(ServerError.class, failedFailure);
+        assertEquals(Integer.valueOf(503), failedError.getStatus());
+        assertEquals("Unavailable", failedError.getMessage());
+        assertTrue(pause.delays.isEmpty());
+        assertNoSecrets(failedError.getMessage(), TestSupport.TOKEN);
+      }
+      assertTrue(pause.delays.isEmpty());
+      for (GistClient instance : List.of(client, readOnly, oauth, retrying)) {
+        assertNoSecrets(instance.toString(), TestSupport.TOKEN, READ_ONLY, OAUTH_DENIED);
+        assertNoSecrets(instance.posts().toString(), TestSupport.TOKEN, READ_ONLY, OAUTH_DENIED);
+      }
+    }
+    Map<String, Object> timeoutAttrs = TestSupport.map(
+        "version", 8, "status", "planned", "review", "post-review-token-7");
+    for (boolean async : new boolean[] {false, true}) {
+      TestSupport.RecordingPause timeoutPause = new TestSupport.RecordingPause();
+      try (LocalHttpFixture fixture = LocalHttpFixture.stallHeaders()) {
+        try (GistClient timeoutClient =
+            TestSupport.clientBuilder(fixture.baseUrl(), 2, timeoutPause)
+                .readTimeout(Duration.ofMillis(150))
+                .build()) {
+          Throwable timeoutFailure = callFailure(
+              async,
+              () -> timeoutClient.posts().publish(7, timeoutAttrs),
+              () -> timeoutClient.posts().publishAsync(7, timeoutAttrs));
+          ConnectionError timeoutError = assertInstanceOf(ConnectionError.class, timeoutFailure);
+          assertNotNull(timeoutError.getCause());
+          assertTrue(
+              hasCause(timeoutError, SocketTimeoutException.class),
+              String.valueOf(timeoutError.getCause()));
+          assertNoSecrets(timeoutError.getMessage(), TestSupport.TOKEN);
+          assertTrue(timeoutPause.delays.isEmpty());
+        }
+        assertEquals(1, fixture.connectionCount());
+        assertEquals(1, fixture.requests().size());
+        assertTrue(fixture.requests().get(0).startsWith("POST /posts/7/publish "));
+      }
+    }
+    server.verify(2, postRequestedFor(urlEqualTo(encodedPath))
+        .withRequestBody(equalTo(publishPayload)));
+    for (String invalidPayload : invalidPayloads) {
+      assertWriteRequest(true, path, invalidPayload);
+    }
+    for (String conflictPayload : conflictPayloads) {
+      server.verify(2, postRequestedFor(urlEqualTo(path))
+          .withRequestBody(equalTo(conflictPayload))
+          .withHeader("Authorization", equalTo("Bearer " + TestSupport.TOKEN)));
+    }
+    server.verify(2, postRequestedFor(urlEqualTo("/posts/99/publish"))
+        .withRequestBody(equalTo(publishPayload)));
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(permissionPayload))
+        .withHeader("Authorization", equalTo("Bearer " + READ_ONLY)));
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(permissionPayload))
+        .withHeader("Authorization", equalTo("Bearer " + OAUTH_DENIED)));
+    server.verify(4, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .withHeader("Content-Type", equalTo("application/json")));
+    assertWriteRequest(true, path, failPayload);
+    assertPublicationOnly("publish", 30);
+  }
+
+  @Test
+  @Tag("RES-421")
+  void unpublishVersionedPostAndUnwrapsUnpublishedPost() throws Exception {
+    String path = "/posts/8/unpublish";
+    String payload = "{\"version\":4}";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(payload))
+        .willReturn(aResponse().withStatus(200).withBody(
+            "{\"post\":" + UNPUBLISHED_POST + ",\"extra\":\"ignored\"}")));
+    Map<String, Object> attrs = TestSupport.map("version", 4);
+    Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
+    try (GistClient client = client()) {
+      for (boolean async : new boolean[] {false, true}) {
+        JsonNode unpublished = async
+            ? await(client.posts().unpublishAsync(8, attrs))
+            : client.posts().unpublish(8, attrs);
+        assertJson(UNPUBLISHED_POST, unpublished);
+        assertNull(unpublished.get("post"));
+        assertNull(unpublished.get("extra"));
+        assertEquals("unpublished", unpublished.get("state").asText());
+        assertEquals(5, unpublished.get("version").asInt());
+        assertEquals("in_progress", unpublished.get("status").asText());
+        assertEquals(Json.parse(LIVE_POST).get("draft"), unpublished.get("draft"));
+        assertEquals(Json.parse(LIVE_POST).get("live"), unpublished.get("live"));
+      }
+    }
+    assertEquals(snapshot, attrs);
+    assertEquals(1, attrs.size());
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(payload))
+        .withHeader("Authorization", equalTo("Bearer " + TestSupport.TOKEN))
+        .withHeader("Content-Type", equalTo("application/json")));
+    assertPublicationOnly("unpublish", 2);
+  }
+
+  @Test
+  @Tag("RES-422")
+  void unpublishSendsVersionOnlyValidatesPermissionsAndNeverReplaysUncertainDelivery()
+      throws Exception {
+    String path = "/posts/8/unpublish";
+    String encodedPath = "/posts/p%2F1%20%2B%40%2Ev1/unpublish";
+    String unpublishPayload = "{\"version\":4}";
+    server.stubFor(post(urlEqualTo(encodedPath))
+        .withRequestBody(equalTo(unpublishPayload))
+        .willReturn(aResponse().withStatus(422).withBody(INVALID_RECORD)));
+    List<String> invalidPayloads = List.of(
+        "{}",
+        "{\"version\":\"4\"}",
+        "{\"version\":4,\"status\":\"planned\"}",
+        "{\"version\":4,\"review\":\"post-review-token-7\"}");
+    for (String invalidPayload : invalidPayloads) {
+      server.stubFor(post(urlEqualTo(path))
+          .withRequestBody(equalTo(invalidPayload))
+          .willReturn(aResponse().withStatus(422).withBody(INVALID_RECORD)));
+    }
+    String stalePayload = "{\"version\":3}";
+    String draftPayload = "{\"version\":2}";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(stalePayload))
+        .willReturn(aResponse().withStatus(409).withBody(CONFLICT)));
+    server.stubFor(post(urlEqualTo("/posts/7/unpublish"))
+        .withRequestBody(equalTo(draftPayload))
+        .willReturn(aResponse().withStatus(409).withBody(CONFLICT)));
+    server.stubFor(post(urlEqualTo("/posts/99/unpublish"))
+        .withRequestBody(equalTo(unpublishPayload))
+        .willReturn(aResponse().withStatus(404).withBody(NOT_FOUND)));
+    String permissionPayload = "{\"version\":5}";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(permissionPayload))
+        .withHeader("Authorization", equalTo("Bearer " + READ_ONLY))
+        .willReturn(aResponse().withStatus(403).withBody(READ_ONLY_ERROR)));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(permissionPayload))
+        .withHeader("Authorization", equalTo("Bearer " + OAUTH_DENIED))
+        .willReturn(aResponse().withStatus(403).withBody(FORBIDDEN)));
+    String retryPayload = "{\"version\":6}";
+    String retryScenario = "posts-unpublish-429";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs(STARTED)
+        .willSetStateTo("sync-success")
+        .willReturn(aResponse().withStatus(429).withBody(RATE_LIMITED)));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs("sync-success")
+        .willSetStateTo("async-rate")
+        .willReturn(aResponse().withStatus(200).withBody("{\"post\":" + UNPUBLISHED_POST + "}")));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs("async-rate")
+        .willSetStateTo("async-success")
+        .willReturn(aResponse().withStatus(429).withBody(RATE_LIMITED)));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs("async-success")
+        .willReturn(aResponse().withStatus(200).withBody("{\"post\":" + UNPUBLISHED_POST + "}")));
+    String failPayload = "{\"version\":7}";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(failPayload))
+        .willReturn(aResponse().withStatus(503).withBody(UNAVAILABLE)));
+    Map<String, Object> baseAttrs = TestSupport.map("version", 4);
+    Map<String, Object> invalidEmpty = TestSupport.map();
+    Map<String, Object> invalidStringVersion = TestSupport.map("version", "4");
+    Map<String, Object> invalidStatus = TestSupport.map("version", 4, "status", "planned");
+    Map<String, Object> invalidReview = TestSupport.map(
+        "version", 4, "review", "post-review-token-7");
+    Map<String, Object> staleAttrs = TestSupport.map("version", 3);
+    Map<String, Object> draftAttrs = TestSupport.map("version", 2);
+    Map<String, Object> permissionAttrs = TestSupport.map("version", 5);
+    Map<String, Object> retryAttrs = TestSupport.map("version", 6);
+    Map<String, Object> failAttrs = TestSupport.map("version", 7);
+    TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+    try (GistClient client = client();
+        GistClient readOnly = client(READ_ONLY, 0, pause);
+        GistClient oauth = client(OAUTH_DENIED, 0, pause);
+        GistClient retrying = client(TestSupport.TOKEN, 2, pause)) {
+      for (boolean async : new boolean[] {false, true}) {
+        for (Object invalid : new Object[] {null, "", " "}) {
+          assertLocalFailure(
+              async,
+              () -> client.posts().unpublish(invalid, baseAttrs),
+              () -> client.posts().unpublishAsync(invalid, baseAttrs),
+              "id is required");
+        }
+        for (String invalid : new String[] {".", ".."}) {
+          assertLocalFailure(
+              async,
+              () -> client.posts().unpublish(invalid, baseAttrs),
+              () -> client.posts().unpublishAsync(invalid, baseAttrs),
+              "id is invalid");
+        }
+
+        Throwable encoded = callFailure(
+            async,
+            () -> client.posts().unpublish("p/1 +@.v1", baseAttrs),
+            () -> client.posts().unpublishAsync("p/1 +@.v1", baseAttrs));
+        assertApiError(
+            encoded, UnprocessableEntityError.class, 422, "invalid_record",
+            "Invalid Feedback parameters", INVALID_RECORD);
+
+        for (Map<String, Object> invalid : List.of(
+            invalidEmpty, invalidStringVersion, invalidStatus, invalidReview)) {
+          Throwable failure = callFailure(
+              async,
+              () -> client.posts().unpublish(8, invalid),
+              () -> client.posts().unpublishAsync(8, invalid));
+          assertApiError(
+              failure, UnprocessableEntityError.class, 422, "invalid_record",
+              "Invalid Feedback parameters", INVALID_RECORD);
+        }
+
+        Throwable stale = callFailure(
+            async,
+            () -> retrying.posts().unpublish(8, staleAttrs),
+            () -> retrying.posts().unpublishAsync(8, staleAttrs));
+        ApiError staleError = assertInstanceOf(ApiError.class, stale);
+        assertApiError(
+            stale, ApiError.class, 409, "not_valid",
+            "Feedback changed or already exists", CONFLICT);
+        assertEquals(1, staleError.getErrors().size());
+        assertEquals("post", staleError.getErrors().get(0).get("field").asText());
+        assertTrue(staleError.getErrors().get(0).get("value").isNull());
+        assertTrue(pause.delays.isEmpty());
+        assertNoSecrets(stale.getMessage(), TestSupport.TOKEN);
+
+        Throwable draftFailure = callFailure(
+            async,
+            () -> client.posts().unpublish(7, draftAttrs),
+            () -> client.posts().unpublishAsync(7, draftAttrs));
+        assertApiError(
+            draftFailure, ApiError.class, 409, "not_valid",
+            "Feedback changed or already exists", CONFLICT);
+
+        Throwable missing = callFailure(
+            async,
+            () -> client.posts().unpublish(99, baseAttrs),
+            () -> client.posts().unpublishAsync(99, baseAttrs));
+        NotFoundError notFound = assertInstanceOf(NotFoundError.class, missing);
+        assertApiError(
+            missing, NotFoundError.class, 404, "not_found",
+            "Couldn't find Post", NOT_FOUND);
+        assertTrue(notFound.getErrors().get(0).get("field").isNull());
+        assertTrue(notFound.getErrors().get(0).get("value").isNull());
+
+        Throwable readonlyFailure = callFailure(
+            async,
+            () -> readOnly.posts().unpublish(8, permissionAttrs),
+            () -> readOnly.posts().unpublishAsync(8, permissionAttrs));
+        assertApiError(
+            readonlyFailure, PermissionError.class, 403, "action_forbidden",
+            "This API key is read only", READ_ONLY_ERROR);
+        assertNoSecrets(readonlyFailure.getMessage(), READ_ONLY);
+
+        Throwable oauthFailure = callFailure(
+            async,
+            () -> oauth.posts().unpublish(8, permissionAttrs),
+            () -> oauth.posts().unpublishAsync(8, permissionAttrs));
+        assertApiError(
+            oauthFailure, PermissionError.class, 403, "action_forbidden",
+            "Feedback access denied", FORBIDDEN);
+        assertNoSecrets(oauthFailure.getMessage(), OAUTH_DENIED);
+
+        pause.clear();
+        JsonNode retried = async
+            ? await(retrying.posts().unpublishAsync(8, retryAttrs))
+            : retrying.posts().unpublish(8, retryAttrs);
+        assertJson(UNPUBLISHED_POST, retried);
+        assertEquals(1, pause.delays.size());
+        assertEquals(Duration.ofSeconds(1), pause.delays.get(0));
+        pause.clear();
+
+        Throwable failedFailure = callFailure(
+            async,
+            () -> retrying.posts().unpublish(8, failAttrs),
+            () -> retrying.posts().unpublishAsync(8, failAttrs));
+        ServerError failedError = assertInstanceOf(ServerError.class, failedFailure);
+        assertEquals(Integer.valueOf(503), failedError.getStatus());
+        assertEquals("Unavailable", failedError.getMessage());
+        assertTrue(pause.delays.isEmpty());
+        assertNoSecrets(failedError.getMessage(), TestSupport.TOKEN);
+      }
+      assertTrue(pause.delays.isEmpty());
+      for (GistClient instance : List.of(client, readOnly, oauth, retrying)) {
+        assertNoSecrets(instance.toString(), TestSupport.TOKEN, READ_ONLY, OAUTH_DENIED);
+        assertNoSecrets(instance.posts().toString(), TestSupport.TOKEN, READ_ONLY, OAUTH_DENIED);
+      }
+    }
+    Map<String, Object> timeoutAttrs = TestSupport.map("version", 8);
+    for (boolean async : new boolean[] {false, true}) {
+      TestSupport.RecordingPause timeoutPause = new TestSupport.RecordingPause();
+      try (LocalHttpFixture fixture = LocalHttpFixture.stallHeaders()) {
+        try (GistClient timeoutClient =
+            TestSupport.clientBuilder(fixture.baseUrl(), 2, timeoutPause)
+                .readTimeout(Duration.ofMillis(150))
+                .build()) {
+          Throwable timeoutFailure = callFailure(
+              async,
+              () -> timeoutClient.posts().unpublish(8, timeoutAttrs),
+              () -> timeoutClient.posts().unpublishAsync(8, timeoutAttrs));
+          ConnectionError timeoutError = assertInstanceOf(ConnectionError.class, timeoutFailure);
+          assertNotNull(timeoutError.getCause());
+          assertTrue(
+              hasCause(timeoutError, SocketTimeoutException.class),
+              String.valueOf(timeoutError.getCause()));
+          assertNoSecrets(timeoutError.getMessage(), TestSupport.TOKEN);
+          assertTrue(timeoutPause.delays.isEmpty());
+        }
+        assertEquals(1, fixture.connectionCount());
+        assertEquals(1, fixture.requests().size());
+        assertTrue(fixture.requests().get(0).startsWith("POST /posts/8/unpublish "));
+      }
+    }
+    server.verify(2, postRequestedFor(urlEqualTo(encodedPath))
+        .withRequestBody(equalTo(unpublishPayload)));
+    for (String invalidPayload : invalidPayloads) {
+      assertWriteRequest(true, path, invalidPayload);
+    }
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(stalePayload))
+        .withHeader("Authorization", equalTo("Bearer " + TestSupport.TOKEN)));
+    server.verify(2, postRequestedFor(urlEqualTo("/posts/7/unpublish"))
+        .withRequestBody(equalTo(draftPayload)));
+    server.verify(2, postRequestedFor(urlEqualTo("/posts/99/unpublish"))
+        .withRequestBody(equalTo(unpublishPayload)));
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(permissionPayload))
+        .withHeader("Authorization", equalTo("Bearer " + READ_ONLY)));
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(permissionPayload))
+        .withHeader("Authorization", equalTo("Bearer " + OAUTH_DENIED)));
+    server.verify(4, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .withHeader("Content-Type", equalTo("application/json")));
+    assertWriteRequest(true, path, failPayload);
+    assertPublicationOnly("unpublish", 26);
+  }
+
+  @Test
+  @Tag("RES-423")
+  void statusPreviewPreservesExplicitFalseUpdateBothAndUnwrapsPreview() throws Exception {
+    String path = "/posts/8/status_preview";
+    String payload = "{\"version\":4,\"status\":\"planned\",\"update_both\":false}";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(payload))
+        .willReturn(aResponse().withStatus(200).withBody(
+            "{\"preview\":" + STATUS_PREVIEW + ",\"extra\":\"ignored\"}")));
+    Map<String, Object> attrs = TestSupport.map(
+        "version", 4, "status", "planned", "update_both", false);
+    Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
+    try (GistClient client = client()) {
+      for (boolean async : new boolean[] {false, true}) {
+        JsonNode preview = async
+            ? await(client.posts().statusPreviewAsync(8, attrs))
+            : client.posts().statusPreview(8, attrs);
+        assertJson(STATUS_PREVIEW, preview);
+        assertNull(preview.get("preview"));
+        assertNull(preview.get("extra"));
+        assertEquals(57, preview.get("topic_id").asInt());
+        assertEquals("in_progress", preview.get("post").asText());
+        assertEquals("planned", preview.get("next_post").asText());
+        assertEquals("published", preview.get("state").asText());
+        assertTrue(preview.get("can_update_both").asBoolean());
+        assertEquals("status-review-token-8", preview.get("review").asText());
+        assertFalse(preview.get("stops_release").asBoolean());
+        assertFalse(preview.get("shared_release").asBoolean());
+      }
+    }
+    assertEquals(snapshot, attrs);
+    assertEquals(Boolean.FALSE, attrs.get("update_both"));
+    assertEquals(3, attrs.size());
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(payload))
+        .withHeader("Authorization", equalTo("Bearer " + TestSupport.TOKEN))
+        .withHeader("Content-Type", equalTo("application/json")));
+    for (LoggedRequest request : server.findAll(postRequestedFor(urlEqualTo(path)))) {
+      JsonNode body = Json.parse(request.getBodyAsString());
+      assertTrue(body.has("update_both"));
+      assertTrue(body.get("update_both").isBoolean());
+      assertFalse(body.get("update_both").asBoolean());
+    }
+    assertPublicationOnly("status_preview", 2);
+  }
+
+  @Test
+  @Tag("RES-424")
+  void statusPreviewValidatesUpdateBothRulesPermissionsAndRetriesWrites() throws Exception {
+    String path = "/posts/8/status_preview";
+    String encodedPath = "/posts/p%2F1%20%2B%40%2Ev1/status_preview";
+    String statusPayload = "{\"version\":4,\"status\":\"planned\",\"update_both\":false}";
+    server.stubFor(post(urlEqualTo(encodedPath))
+        .withRequestBody(equalTo(statusPayload))
+        .willReturn(aResponse().withStatus(422).withBody(INVALID_RECORD)));
+    List<String> invalidPayloads = List.of(
+        "{\"status\":\"planned\",\"update_both\":false}",
+        "{\"version\":0,\"status\":\"planned\",\"update_both\":false}",
+        "{\"version\":4,\"status\":\"planned\",\"update_both\":\"no\"}",
+        "{\"version\":4,\"status\":\"planned\",\"update_both\":false,"
+            + "\"review\":\"status-review-token-8\"}",
+        "{\"version\":4,\"status\":\"blocked\",\"update_both\":false}");
+    for (String invalidPayload : invalidPayloads) {
+      server.stubFor(post(urlEqualTo(path))
+          .withRequestBody(equalTo(invalidPayload))
+          .willReturn(aResponse().withStatus(422).withBody(INVALID_RECORD)));
+    }
+    String stalePayload = "{\"version\":3,\"status\":\"planned\",\"update_both\":false}";
+    String bothPayload = "{\"version\":4,\"status\":\"planned\",\"update_both\":true}";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(stalePayload))
+        .willReturn(aResponse().withStatus(409).withBody(CONFLICT)));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(bothPayload))
+        .willReturn(aResponse().withStatus(409).withBody(CONFLICT)));
+    String draftPayload = "{\"version\":2,\"status\":\"planned\",\"update_both\":false}";
+    server.stubFor(post(urlEqualTo("/posts/7/status_preview"))
+        .withRequestBody(equalTo(draftPayload))
+        .willReturn(aResponse().withStatus(409).withBody(CONFLICT)));
+    server.stubFor(post(urlEqualTo("/posts/99/status_preview"))
+        .withRequestBody(equalTo(statusPayload))
+        .willReturn(aResponse().withStatus(404).withBody(NOT_FOUND)));
+    String permissionPayload = "{\"version\":5,\"status\":\"planned\",\"update_both\":false}";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(permissionPayload))
+        .withHeader("Authorization", equalTo("Bearer " + READ_ONLY))
+        .willReturn(aResponse().withStatus(403).withBody(READ_ONLY_ERROR)));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(permissionPayload))
+        .withHeader("Authorization", equalTo("Bearer " + OAUTH_DENIED))
+        .willReturn(aResponse().withStatus(403).withBody(FORBIDDEN)));
+    String retryPayload = "{\"version\":6,\"status\":\"planned\",\"update_both\":false}";
+    String retryScenario = "posts-status-preview-429";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs(STARTED)
+        .willSetStateTo("sync-success")
+        .willReturn(aResponse().withStatus(429).withBody(RATE_LIMITED)));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs("sync-success")
+        .willSetStateTo("async-rate")
+        .willReturn(aResponse().withStatus(200).withBody("{\"preview\":" + STATUS_PREVIEW + "}")));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs("async-rate")
+        .willSetStateTo("async-success")
+        .willReturn(aResponse().withStatus(429).withBody(RATE_LIMITED)));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs("async-success")
+        .willReturn(aResponse().withStatus(200).withBody("{\"preview\":" + STATUS_PREVIEW + "}")));
+    String failPayload = "{\"version\":7,\"status\":\"planned\",\"update_both\":false}";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(failPayload))
+        .willReturn(aResponse().withStatus(503).withBody(UNAVAILABLE)));
+    Map<String, Object> baseAttrs = TestSupport.map(
+        "version", 4, "status", "planned", "update_both", false);
+    Map<String, Object> invalidMissingVersion = TestSupport.map(
+        "status", "planned", "update_both", false);
+    Map<String, Object> invalidZeroVersion = TestSupport.map(
+        "version", 0, "status", "planned", "update_both", false);
+    Map<String, Object> invalidStringBoth = TestSupport.map(
+        "version", 4, "status", "planned", "update_both", "no");
+    Map<String, Object> invalidExtraReview = TestSupport.map(
+        "version", 4, "status", "planned", "update_both", false,
+        "review", "status-review-token-8");
+    Map<String, Object> invalidStatus = TestSupport.map(
+        "version", 4, "status", "blocked", "update_both", false);
+    Map<String, Object> staleAttrs = TestSupport.map(
+        "version", 3, "status", "planned", "update_both", false);
+    Map<String, Object> draftAttrs = TestSupport.map(
+        "version", 2, "status", "planned", "update_both", false);
+    Map<String, Object> bothAttrs = TestSupport.map(
+        "version", 4, "status", "planned", "update_both", true);
+    Map<String, Object> permissionAttrs = TestSupport.map(
+        "version", 5, "status", "planned", "update_both", false);
+    Map<String, Object> retryAttrs = TestSupport.map(
+        "version", 6, "status", "planned", "update_both", false);
+    Map<String, Object> failAttrs = TestSupport.map(
+        "version", 7, "status", "planned", "update_both", false);
+    TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+    try (GistClient client = client();
+        GistClient readOnly = client(READ_ONLY, 0, pause);
+        GistClient oauth = client(OAUTH_DENIED, 0, pause);
+        GistClient retrying = client(TestSupport.TOKEN, 2, pause)) {
+      for (boolean async : new boolean[] {false, true}) {
+        for (Object invalid : new Object[] {null, "", " "}) {
+          assertLocalFailure(
+              async,
+              () -> client.posts().statusPreview(invalid, baseAttrs),
+              () -> client.posts().statusPreviewAsync(invalid, baseAttrs),
+              "id is required");
+        }
+        for (String invalid : new String[] {".", ".."}) {
+          assertLocalFailure(
+              async,
+              () -> client.posts().statusPreview(invalid, baseAttrs),
+              () -> client.posts().statusPreviewAsync(invalid, baseAttrs),
+              "id is invalid");
+        }
+
+        Throwable encoded = callFailure(
+            async,
+            () -> client.posts().statusPreview("p/1 +@.v1", baseAttrs),
+            () -> client.posts().statusPreviewAsync("p/1 +@.v1", baseAttrs));
+        assertApiError(
+            encoded, UnprocessableEntityError.class, 422, "invalid_record",
+            "Invalid Feedback parameters", INVALID_RECORD);
+
+        for (Map<String, Object> invalid : List.of(
+            invalidMissingVersion, invalidZeroVersion, invalidStringBoth,
+            invalidExtraReview, invalidStatus)) {
+          Throwable failure = callFailure(
+              async,
+              () -> client.posts().statusPreview(8, invalid),
+              () -> client.posts().statusPreviewAsync(8, invalid));
+          assertApiError(
+              failure, UnprocessableEntityError.class, 422, "invalid_record",
+              "Invalid Feedback parameters", INVALID_RECORD);
+        }
+
+        for (Map<String, Object> conflictAttrs : List.of(staleAttrs, bothAttrs)) {
+          Throwable conflictFailure = callFailure(
+              async,
+              () -> retrying.posts().statusPreview(8, conflictAttrs),
+              () -> retrying.posts().statusPreviewAsync(8, conflictAttrs));
+          ApiError conflictError = assertInstanceOf(ApiError.class, conflictFailure);
+          assertApiError(
+              conflictFailure, ApiError.class, 409, "not_valid",
+              "Feedback changed or already exists", CONFLICT);
+          assertEquals(1, conflictError.getErrors().size());
+          assertEquals("post", conflictError.getErrors().get(0).get("field").asText());
+          assertTrue(conflictError.getErrors().get(0).get("value").isNull());
+          assertTrue(pause.delays.isEmpty());
+          assertNoSecrets(conflictFailure.getMessage(), TestSupport.TOKEN);
+        }
+
+        Throwable draftFailure = callFailure(
+            async,
+            () -> client.posts().statusPreview(7, draftAttrs),
+            () -> client.posts().statusPreviewAsync(7, draftAttrs));
+        assertApiError(
+            draftFailure, ApiError.class, 409, "not_valid",
+            "Feedback changed or already exists", CONFLICT);
+
+        Throwable missing = callFailure(
+            async,
+            () -> client.posts().statusPreview(99, baseAttrs),
+            () -> client.posts().statusPreviewAsync(99, baseAttrs));
+        NotFoundError notFound = assertInstanceOf(NotFoundError.class, missing);
+        assertApiError(
+            missing, NotFoundError.class, 404, "not_found",
+            "Couldn't find Post", NOT_FOUND);
+        assertTrue(notFound.getErrors().get(0).get("field").isNull());
+        assertTrue(notFound.getErrors().get(0).get("value").isNull());
+
+        Throwable readonlyFailure = callFailure(
+            async,
+            () -> readOnly.posts().statusPreview(8, permissionAttrs),
+            () -> readOnly.posts().statusPreviewAsync(8, permissionAttrs));
+        assertApiError(
+            readonlyFailure, PermissionError.class, 403, "action_forbidden",
+            "This API key is read only", READ_ONLY_ERROR);
+        assertNoSecrets(readonlyFailure.getMessage(), READ_ONLY);
+
+        Throwable oauthFailure = callFailure(
+            async,
+            () -> oauth.posts().statusPreview(8, permissionAttrs),
+            () -> oauth.posts().statusPreviewAsync(8, permissionAttrs));
+        assertApiError(
+            oauthFailure, PermissionError.class, 403, "action_forbidden",
+            "Feedback access denied", FORBIDDEN);
+        assertNoSecrets(oauthFailure.getMessage(), OAUTH_DENIED);
+
+        pause.clear();
+        JsonNode retried = async
+            ? await(retrying.posts().statusPreviewAsync(8, retryAttrs))
+            : retrying.posts().statusPreview(8, retryAttrs);
+        assertJson(STATUS_PREVIEW, retried);
+        assertEquals(1, pause.delays.size());
+        assertEquals(Duration.ofSeconds(1), pause.delays.get(0));
+        pause.clear();
+
+        Throwable failedFailure = callFailure(
+            async,
+            () -> retrying.posts().statusPreview(8, failAttrs),
+            () -> retrying.posts().statusPreviewAsync(8, failAttrs));
+        ServerError failedError = assertInstanceOf(ServerError.class, failedFailure);
+        assertEquals(Integer.valueOf(503), failedError.getStatus());
+        assertEquals("Unavailable", failedError.getMessage());
+        assertTrue(pause.delays.isEmpty());
+        assertNoSecrets(failedError.getMessage(), TestSupport.TOKEN);
+      }
+      assertTrue(pause.delays.isEmpty());
+      for (GistClient instance : List.of(client, readOnly, oauth, retrying)) {
+        assertNoSecrets(instance.toString(), TestSupport.TOKEN, READ_ONLY, OAUTH_DENIED);
+        assertNoSecrets(instance.posts().toString(), TestSupport.TOKEN, READ_ONLY, OAUTH_DENIED);
+      }
+    }
+    Map<String, Object> timeoutAttrs = TestSupport.map(
+        "version", 8, "status", "planned", "update_both", false);
+    for (boolean async : new boolean[] {false, true}) {
+      TestSupport.RecordingPause timeoutPause = new TestSupport.RecordingPause();
+      try (LocalHttpFixture fixture = LocalHttpFixture.stallHeaders()) {
+        try (GistClient timeoutClient =
+            TestSupport.clientBuilder(fixture.baseUrl(), 2, timeoutPause)
+                .readTimeout(Duration.ofMillis(150))
+                .build()) {
+          Throwable timeoutFailure = callFailure(
+              async,
+              () -> timeoutClient.posts().statusPreview(8, timeoutAttrs),
+              () -> timeoutClient.posts().statusPreviewAsync(8, timeoutAttrs));
+          ConnectionError timeoutError = assertInstanceOf(ConnectionError.class, timeoutFailure);
+          assertNotNull(timeoutError.getCause());
+          assertTrue(
+              hasCause(timeoutError, SocketTimeoutException.class),
+              String.valueOf(timeoutError.getCause()));
+          assertNoSecrets(timeoutError.getMessage(), TestSupport.TOKEN);
+          assertTrue(timeoutPause.delays.isEmpty());
+        }
+        assertEquals(1, fixture.connectionCount());
+        assertEquals(1, fixture.requests().size());
+        assertTrue(fixture.requests().get(0).startsWith("POST /posts/8/status_preview "));
+      }
+    }
+    server.verify(2, postRequestedFor(urlEqualTo(encodedPath))
+        .withRequestBody(equalTo(statusPayload)));
+    for (String invalidPayload : invalidPayloads) {
+      assertWriteRequest(true, path, invalidPayload);
+    }
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(stalePayload)));
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(bothPayload)));
+    server.verify(2, postRequestedFor(urlEqualTo("/posts/7/status_preview"))
+        .withRequestBody(equalTo(draftPayload)));
+    server.verify(2, postRequestedFor(urlEqualTo("/posts/99/status_preview"))
+        .withRequestBody(equalTo(statusPayload)));
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(permissionPayload))
+        .withHeader("Authorization", equalTo("Bearer " + READ_ONLY)));
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(permissionPayload))
+        .withHeader("Authorization", equalTo("Bearer " + OAUTH_DENIED)));
+    server.verify(4, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .withHeader("Content-Type", equalTo("application/json")));
+    assertWriteRequest(true, path, failPayload);
+    assertPublicationOnly("status_preview", 30);
+  }
+
+  @Test
+  @Tag("RES-425")
+  void changeStatusAppliesCallerApprovedChangeAndUnwrapsUpdatedPost() throws Exception {
+    String path = "/posts/8/change_status";
+    String payload = "{\"version\":4,\"status\":\"planned\",\"update_both\":false,"
+        + "\"review\":\"status-review-token-8\"}";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(payload))
+        .willReturn(aResponse().withStatus(200).withBody(
+            "{\"post\":" + CHANGED_STATUS_POST + ",\"extra\":\"ignored\"}")));
+    Map<String, Object> attrs = TestSupport.map(
+        "version", 4, "status", "planned", "update_both", false,
+        "review", "status-review-token-8");
+    Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
+    try (GistClient client = client()) {
+      for (boolean async : new boolean[] {false, true}) {
+        JsonNode changed = async
+            ? await(client.posts().changeStatusAsync(8, attrs))
+            : client.posts().changeStatus(8, attrs);
+        assertJson(CHANGED_STATUS_POST, changed);
+        assertNull(changed.get("post"));
+        assertNull(changed.get("extra"));
+        assertEquals("published", changed.get("state").asText());
+        assertEquals(5, changed.get("version").asInt());
+        assertEquals("planned", changed.get("status").asText());
+        assertEquals(Json.parse(LIVE_POST).get("draft"), changed.get("draft"));
+        assertEquals(Json.parse(LIVE_POST).get("live"), changed.get("live"));
+      }
+    }
+    assertEquals(snapshot, attrs);
+    assertEquals(Boolean.FALSE, attrs.get("update_both"));
+    assertEquals(4, attrs.size());
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(payload))
+        .withHeader("Authorization", equalTo("Bearer " + TestSupport.TOKEN))
+        .withHeader("Content-Type", equalTo("application/json")));
+    for (LoggedRequest request : server.findAll(postRequestedFor(urlEqualTo(path)))) {
+      JsonNode body = Json.parse(request.getBodyAsString());
+      assertTrue(body.has("update_both"));
+      assertFalse(body.get("update_both").asBoolean());
+      assertEquals("status-review-token-8", body.get("review").asText());
+    }
+    assertPublicationOnly("change_status", 2);
+  }
+
+  @Test
+  @Tag("RES-426")
+  void changeStatusRejectsStaleReviewsValidatesPermissionsAndRetriesWrites() throws Exception {
+    String path = "/posts/8/change_status";
+    String encodedPath = "/posts/p%2F1%20%2B%40%2Ev1/change_status";
+    String changePayload = "{\"version\":4,\"status\":\"planned\",\"update_both\":false,"
+        + "\"review\":\"status-review-token-8\"}";
+    server.stubFor(post(urlEqualTo(encodedPath))
+        .withRequestBody(equalTo(changePayload))
+        .willReturn(aResponse().withStatus(422).withBody(INVALID_RECORD)));
+    List<String> invalidPayloads = List.of(
+        "{\"status\":\"planned\"}",
+        "{\"version\":4,\"status\":\"planned\",\"review\":\"   \"}",
+        "{\"version\":\"4\",\"status\":\"planned\","
+            + "\"review\":\"status-review-token-8\"}",
+        "{\"version\":4,\"status\":\"planned\","
+            + "\"review\":\"status-review-token-8\",\"extra\":true}",
+        "{\"version\":4,\"status\":\"blocked\",\"review\":\"status-review-token-8\"}");
+    for (String invalidPayload : invalidPayloads) {
+      server.stubFor(post(urlEqualTo(path))
+          .withRequestBody(equalTo(invalidPayload))
+          .willReturn(aResponse().withStatus(422).withBody(INVALID_RECORD)));
+    }
+    List<String> conflictPayloads = List.of(
+        "{\"version\":4,\"status\":\"planned\",\"update_both\":false,"
+            + "\"review\":\"stale-status-review\"}",
+        "{\"version\":3,\"status\":\"planned\",\"update_both\":false,"
+            + "\"review\":\"status-review-token-8\"}",
+        "{\"version\":4,\"status\":\"in_progress\",\"update_both\":false,"
+            + "\"review\":\"status-review-token-8\"}");
+    for (String conflictPayload : conflictPayloads) {
+      server.stubFor(post(urlEqualTo(path))
+          .withRequestBody(equalTo(conflictPayload))
+          .willReturn(aResponse().withStatus(409).withBody(CONFLICT)));
+    }
+    String draftPayload = "{\"version\":2,\"status\":\"planned\",\"update_both\":false,"
+        + "\"review\":\"status-review-token-7\"}";
+    server.stubFor(post(urlEqualTo("/posts/7/change_status"))
+        .withRequestBody(equalTo(draftPayload))
+        .willReturn(aResponse().withStatus(409).withBody(CONFLICT)));
+    server.stubFor(post(urlEqualTo("/posts/99/change_status"))
+        .withRequestBody(equalTo(changePayload))
+        .willReturn(aResponse().withStatus(404).withBody(NOT_FOUND)));
+    String permissionPayload = "{\"version\":5,\"status\":\"planned\",\"update_both\":false,"
+        + "\"review\":\"status-review-token-8\"}";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(permissionPayload))
+        .withHeader("Authorization", equalTo("Bearer " + READ_ONLY))
+        .willReturn(aResponse().withStatus(403).withBody(READ_ONLY_ERROR)));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(permissionPayload))
+        .withHeader("Authorization", equalTo("Bearer " + OAUTH_DENIED))
+        .willReturn(aResponse().withStatus(403).withBody(FORBIDDEN)));
+    String retryPayload = "{\"version\":6,\"status\":\"planned\",\"update_both\":false,"
+        + "\"review\":\"status-review-token-8\"}";
+    String retryScenario = "posts-change-status-429";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs(STARTED)
+        .willSetStateTo("sync-success")
+        .willReturn(aResponse().withStatus(429).withBody(RATE_LIMITED)));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs("sync-success")
+        .willSetStateTo("async-rate")
+        .willReturn(aResponse().withStatus(200).withBody(
+            "{\"post\":" + CHANGED_STATUS_POST + "}")));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs("async-rate")
+        .willSetStateTo("async-success")
+        .willReturn(aResponse().withStatus(429).withBody(RATE_LIMITED)));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs("async-success")
+        .willReturn(aResponse().withStatus(200).withBody(
+            "{\"post\":" + CHANGED_STATUS_POST + "}")));
+    String failPayload = "{\"version\":7,\"status\":\"planned\",\"update_both\":false,"
+        + "\"review\":\"status-review-token-8\"}";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(failPayload))
+        .willReturn(aResponse().withStatus(503).withBody(UNAVAILABLE)));
+    Map<String, Object> baseAttrs = TestSupport.map(
+        "version", 4, "status", "planned", "update_both", false,
+        "review", "status-review-token-8");
+    Map<String, Object> invalidMissingReview = TestSupport.map("status", "planned");
+    Map<String, Object> invalidBlankReview = TestSupport.map(
+        "version", 4, "status", "planned", "review", "   ");
+    Map<String, Object> invalidStringVersion = TestSupport.map(
+        "version", "4", "status", "planned", "review", "status-review-token-8");
+    Map<String, Object> invalidExtra = TestSupport.map(
+        "version", 4, "status", "planned", "review", "status-review-token-8",
+        "extra", true);
+    Map<String, Object> invalidStatus = TestSupport.map(
+        "version", 4, "status", "blocked", "review", "status-review-token-8");
+    Map<String, Object> staleReview = TestSupport.map(
+        "version", 4, "status", "planned", "update_both", false,
+        "review", "stale-status-review");
+    Map<String, Object> staleVersion = TestSupport.map(
+        "version", 3, "status", "planned", "update_both", false,
+        "review", "status-review-token-8");
+    Map<String, Object> mismatchStatus = TestSupport.map(
+        "version", 4, "status", "in_progress", "update_both", false,
+        "review", "status-review-token-8");
+    Map<String, Object> draftAttrs = TestSupport.map(
+        "version", 2, "status", "planned", "update_both", false,
+        "review", "status-review-token-7");
+    Map<String, Object> permissionAttrs = TestSupport.map(
+        "version", 5, "status", "planned", "update_both", false,
+        "review", "status-review-token-8");
+    Map<String, Object> retryAttrs = TestSupport.map(
+        "version", 6, "status", "planned", "update_both", false,
+        "review", "status-review-token-8");
+    Map<String, Object> failAttrs = TestSupport.map(
+        "version", 7, "status", "planned", "update_both", false,
+        "review", "status-review-token-8");
+    TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+    try (GistClient client = client();
+        GistClient readOnly = client(READ_ONLY, 0, pause);
+        GistClient oauth = client(OAUTH_DENIED, 0, pause);
+        GistClient retrying = client(TestSupport.TOKEN, 2, pause)) {
+      for (boolean async : new boolean[] {false, true}) {
+        for (Object invalid : new Object[] {null, "", " "}) {
+          assertLocalFailure(
+              async,
+              () -> client.posts().changeStatus(invalid, baseAttrs),
+              () -> client.posts().changeStatusAsync(invalid, baseAttrs),
+              "id is required");
+        }
+        for (String invalid : new String[] {".", ".."}) {
+          assertLocalFailure(
+              async,
+              () -> client.posts().changeStatus(invalid, baseAttrs),
+              () -> client.posts().changeStatusAsync(invalid, baseAttrs),
+              "id is invalid");
+        }
+
+        Throwable encoded = callFailure(
+            async,
+            () -> client.posts().changeStatus("p/1 +@.v1", baseAttrs),
+            () -> client.posts().changeStatusAsync("p/1 +@.v1", baseAttrs));
+        assertApiError(
+            encoded, UnprocessableEntityError.class, 422, "invalid_record",
+            "Invalid Feedback parameters", INVALID_RECORD);
+
+        for (Map<String, Object> invalid : List.of(
+            invalidMissingReview, invalidBlankReview, invalidStringVersion,
+            invalidExtra, invalidStatus)) {
+          Throwable failure = callFailure(
+              async,
+              () -> client.posts().changeStatus(8, invalid),
+              () -> client.posts().changeStatusAsync(8, invalid));
+          assertApiError(
+              failure, UnprocessableEntityError.class, 422, "invalid_record",
+              "Invalid Feedback parameters", INVALID_RECORD);
+        }
+
+        for (Map<String, Object> conflictAttrs : List.of(
+            staleReview, staleVersion, mismatchStatus)) {
+          Throwable conflictFailure = callFailure(
+              async,
+              () -> retrying.posts().changeStatus(8, conflictAttrs),
+              () -> retrying.posts().changeStatusAsync(8, conflictAttrs));
+          ApiError conflictError = assertInstanceOf(ApiError.class, conflictFailure);
+          assertApiError(
+              conflictFailure, ApiError.class, 409, "not_valid",
+              "Feedback changed or already exists", CONFLICT);
+          assertEquals(1, conflictError.getErrors().size());
+          assertEquals("post", conflictError.getErrors().get(0).get("field").asText());
+          assertTrue(conflictError.getErrors().get(0).get("value").isNull());
+          assertTrue(pause.delays.isEmpty());
+          assertNoSecrets(conflictFailure.getMessage(), TestSupport.TOKEN);
+        }
+
+        Throwable draftFailure = callFailure(
+            async,
+            () -> client.posts().changeStatus(7, draftAttrs),
+            () -> client.posts().changeStatusAsync(7, draftAttrs));
+        assertApiError(
+            draftFailure, ApiError.class, 409, "not_valid",
+            "Feedback changed or already exists", CONFLICT);
+
+        Throwable missing = callFailure(
+            async,
+            () -> client.posts().changeStatus(99, baseAttrs),
+            () -> client.posts().changeStatusAsync(99, baseAttrs));
+        NotFoundError notFound = assertInstanceOf(NotFoundError.class, missing);
+        assertApiError(
+            missing, NotFoundError.class, 404, "not_found",
+            "Couldn't find Post", NOT_FOUND);
+        assertTrue(notFound.getErrors().get(0).get("field").isNull());
+        assertTrue(notFound.getErrors().get(0).get("value").isNull());
+
+        Throwable readonlyFailure = callFailure(
+            async,
+            () -> readOnly.posts().changeStatus(8, permissionAttrs),
+            () -> readOnly.posts().changeStatusAsync(8, permissionAttrs));
+        assertApiError(
+            readonlyFailure, PermissionError.class, 403, "action_forbidden",
+            "This API key is read only", READ_ONLY_ERROR);
+        assertNoSecrets(readonlyFailure.getMessage(), READ_ONLY);
+
+        Throwable oauthFailure = callFailure(
+            async,
+            () -> oauth.posts().changeStatus(8, permissionAttrs),
+            () -> oauth.posts().changeStatusAsync(8, permissionAttrs));
+        assertApiError(
+            oauthFailure, PermissionError.class, 403, "action_forbidden",
+            "Feedback access denied", FORBIDDEN);
+        assertNoSecrets(oauthFailure.getMessage(), OAUTH_DENIED);
+
+        pause.clear();
+        JsonNode retried = async
+            ? await(retrying.posts().changeStatusAsync(8, retryAttrs))
+            : retrying.posts().changeStatus(8, retryAttrs);
+        assertJson(CHANGED_STATUS_POST, retried);
+        assertEquals(1, pause.delays.size());
+        assertEquals(Duration.ofSeconds(1), pause.delays.get(0));
+        pause.clear();
+
+        Throwable failedFailure = callFailure(
+            async,
+            () -> retrying.posts().changeStatus(8, failAttrs),
+            () -> retrying.posts().changeStatusAsync(8, failAttrs));
+        ServerError failedError = assertInstanceOf(ServerError.class, failedFailure);
+        assertEquals(Integer.valueOf(503), failedError.getStatus());
+        assertEquals("Unavailable", failedError.getMessage());
+        assertTrue(pause.delays.isEmpty());
+        assertNoSecrets(failedError.getMessage(), TestSupport.TOKEN);
+      }
+      assertTrue(pause.delays.isEmpty());
+      for (GistClient instance : List.of(client, readOnly, oauth, retrying)) {
+        assertNoSecrets(instance.toString(), TestSupport.TOKEN, READ_ONLY, OAUTH_DENIED);
+        assertNoSecrets(instance.posts().toString(), TestSupport.TOKEN, READ_ONLY, OAUTH_DENIED);
+      }
+    }
+    Map<String, Object> timeoutAttrs = TestSupport.map(
+        "version", 8, "status", "planned", "update_both", false,
+        "review", "status-review-token-8");
+    for (boolean async : new boolean[] {false, true}) {
+      TestSupport.RecordingPause timeoutPause = new TestSupport.RecordingPause();
+      try (LocalHttpFixture fixture = LocalHttpFixture.stallHeaders()) {
+        try (GistClient timeoutClient =
+            TestSupport.clientBuilder(fixture.baseUrl(), 2, timeoutPause)
+                .readTimeout(Duration.ofMillis(150))
+                .build()) {
+          Throwable timeoutFailure = callFailure(
+              async,
+              () -> timeoutClient.posts().changeStatus(8, timeoutAttrs),
+              () -> timeoutClient.posts().changeStatusAsync(8, timeoutAttrs));
+          ConnectionError timeoutError = assertInstanceOf(ConnectionError.class, timeoutFailure);
+          assertNotNull(timeoutError.getCause());
+          assertTrue(
+              hasCause(timeoutError, SocketTimeoutException.class),
+              String.valueOf(timeoutError.getCause()));
+          assertNoSecrets(timeoutError.getMessage(), TestSupport.TOKEN);
+          assertTrue(timeoutPause.delays.isEmpty());
+        }
+        assertEquals(1, fixture.connectionCount());
+        assertEquals(1, fixture.requests().size());
+        assertTrue(fixture.requests().get(0).startsWith("POST /posts/8/change_status "));
+      }
+    }
+    server.verify(2, postRequestedFor(urlEqualTo(encodedPath))
+        .withRequestBody(equalTo(changePayload)));
+    for (String invalidPayload : invalidPayloads) {
+      assertWriteRequest(true, path, invalidPayload);
+    }
+    for (String conflictPayload : conflictPayloads) {
+      server.verify(2, postRequestedFor(urlEqualTo(path))
+          .withRequestBody(equalTo(conflictPayload))
+          .withHeader("Authorization", equalTo("Bearer " + TestSupport.TOKEN)));
+    }
+    server.verify(2, postRequestedFor(urlEqualTo("/posts/7/change_status"))
+        .withRequestBody(equalTo(draftPayload)));
+    server.verify(2, postRequestedFor(urlEqualTo("/posts/99/change_status"))
+        .withRequestBody(equalTo(changePayload)));
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(permissionPayload))
+        .withHeader("Authorization", equalTo("Bearer " + READ_ONLY)));
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(permissionPayload))
+        .withHeader("Authorization", equalTo("Bearer " + OAUTH_DENIED)));
+    server.verify(4, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(retryPayload))
+        .withHeader("Content-Type", equalTo("application/json")));
+    assertWriteRequest(true, path, failPayload);
+    assertPublicationOnly("change_status", 32);
+  }
+
+  @Test
+  void rejectsInvalidPublicationIdsBeforeIoForBothModes() throws Exception {
+    Map<String, Object> attrs = TestSupport.map(
+        "version", 4, "status", "planned", "update_both", false,
+        "review", "status-review-token-8");
+    try (GistClient client = client()) {
+      for (boolean async : new boolean[] {false, true}) {
+        for (Object invalid : new Object[] {null, "", " "}) {
+          assertLocalFailure(
+              async,
+              () -> client.posts().preview(invalid, attrs),
+              () -> client.posts().previewAsync(invalid, attrs),
+              "id is required");
+          assertLocalFailure(
+              async,
+              () -> client.posts().publish(invalid, attrs),
+              () -> client.posts().publishAsync(invalid, attrs),
+              "id is required");
+          assertLocalFailure(
+              async,
+              () -> client.posts().unpublish(invalid, attrs),
+              () -> client.posts().unpublishAsync(invalid, attrs),
+              "id is required");
+          assertLocalFailure(
+              async,
+              () -> client.posts().statusPreview(invalid, attrs),
+              () -> client.posts().statusPreviewAsync(invalid, attrs),
+              "id is required");
+          assertLocalFailure(
+              async,
+              () -> client.posts().changeStatus(invalid, attrs),
+              () -> client.posts().changeStatusAsync(invalid, attrs),
+              "id is required");
+        }
+        for (String invalid : new String[] {".", ".."}) {
+          assertLocalFailure(
+              async,
+              () -> client.posts().preview(invalid, attrs),
+              () -> client.posts().previewAsync(invalid, attrs),
+              "id is invalid");
+          assertLocalFailure(
+              async,
+              () -> client.posts().publish(invalid, attrs),
+              () -> client.posts().publishAsync(invalid, attrs),
+              "id is invalid");
+          assertLocalFailure(
+              async,
+              () -> client.posts().unpublish(invalid, attrs),
+              () -> client.posts().unpublishAsync(invalid, attrs),
+              "id is invalid");
+          assertLocalFailure(
+              async,
+              () -> client.posts().statusPreview(invalid, attrs),
+              () -> client.posts().statusPreviewAsync(invalid, attrs),
+              "id is invalid");
+          assertLocalFailure(
+              async,
+              () -> client.posts().changeStatus(invalid, attrs),
+              () -> client.posts().changeStatusAsync(invalid, attrs),
+              "id is invalid");
+        }
+      }
+    }
+    server.verify(0, anyRequestedFor(anyUrl()));
+  }
+
+  @Test
+  void lostPublicationWriteResponsesMakeOneAttemptWithRetriesEnabled() throws Exception {
+    for (boolean async : new boolean[] {false, true}) {
+      for (String method : new String[] {
+          "preview", "publish", "unpublish", "statusPreview", "changeStatus"}) {
+        final Map<String, Object> attrs;
+        final String expectedPrefix;
+        final int id;
+        if ("preview".equals(method)) {
+          id = 7;
+          attrs = TestSupport.map("version", 2, "status", "planned");
+          expectedPrefix = "POST /posts/7/preview ";
+        } else if ("publish".equals(method)) {
+          id = 7;
+          attrs = TestSupport.map(
+              "version", 2, "status", "planned", "review", "post-review-token-7");
+          expectedPrefix = "POST /posts/7/publish ";
+        } else if ("unpublish".equals(method)) {
+          id = 8;
+          attrs = TestSupport.map("version", 4);
+          expectedPrefix = "POST /posts/8/unpublish ";
+        } else if ("statusPreview".equals(method)) {
+          id = 8;
+          attrs = TestSupport.map(
+              "version", 4, "status", "planned", "update_both", false);
+          expectedPrefix = "POST /posts/8/status_preview ";
+        } else {
+          id = 8;
+          attrs = TestSupport.map(
+              "version", 4, "status", "planned", "update_both", false,
+              "review", "status-review-token-8");
+          expectedPrefix = "POST /posts/8/change_status ";
+        }
+        TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+        try (LocalHttpFixture fixture = LocalHttpFixture.closeWithoutResponse();
+            GistClient client =
+                TestSupport.clientBuilder(fixture.baseUrl(), 2, pause).build()) {
+          Throwable failure;
+          if ("preview".equals(method)) {
+            failure = callFailure(
+                async,
+                () -> client.posts().preview(id, attrs),
+                () -> client.posts().previewAsync(id, attrs));
+          } else if ("publish".equals(method)) {
+            failure = callFailure(
+                async,
+                () -> client.posts().publish(id, attrs),
+                () -> client.posts().publishAsync(id, attrs));
+          } else if ("unpublish".equals(method)) {
+            failure = callFailure(
+                async,
+                () -> client.posts().unpublish(id, attrs),
+                () -> client.posts().unpublishAsync(id, attrs));
+          } else if ("statusPreview".equals(method)) {
+            failure = callFailure(
+                async,
+                () -> client.posts().statusPreview(id, attrs),
+                () -> client.posts().statusPreviewAsync(id, attrs));
+          } else {
+            failure = callFailure(
+                async,
+                () -> client.posts().changeStatus(id, attrs),
+                () -> client.posts().changeStatusAsync(id, attrs));
+          }
+          ConnectionError error = assertInstanceOf(ConnectionError.class, failure);
+          assertNotNull(error.getCause());
+          assertEquals(
+              1, fixture.connectionCount(), method + " replayed after a lost response");
+          assertEquals(1, fixture.requests().size(), method + " request count");
+          assertTrue(
+              fixture.requests().get(0).startsWith(expectedPrefix),
+              fixture.requests().get(0));
+          assertTrue(pause.delays.isEmpty());
+        }
+      }
+    }
+  }
+
+  @Test
+  void publicationAsyncCancellationPropagatesWithoutReplay() throws Exception {
+    for (String method : new String[] {
+        "preview", "publish", "unpublish", "statusPreview", "changeStatus"}) {
+      Map<String, Object> attrs = new LinkedHashMap<>();
+      attrs.put("version", 4);
+      attrs.put("status", "planned");
+      attrs.put("update_both", false);
+      attrs.put("review", "status-review-token-8");
+      final String expectedPrefix;
+      TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+      try (LocalHttpFixture fixture = LocalHttpFixture.stallHeaders()) {
+        try (GistClient client =
+            TestSupport.clientBuilder(fixture.baseUrl(), 2, pause).build()) {
+          CompletableFuture<JsonNode> future;
+          if ("preview".equals(method)) {
+            future = client.posts().previewAsync(7, attrs);
+            expectedPrefix = "POST /posts/7/preview ";
+          } else if ("publish".equals(method)) {
+            future = client.posts().publishAsync(7, attrs);
+            expectedPrefix = "POST /posts/7/publish ";
+          } else if ("unpublish".equals(method)) {
+            future = client.posts().unpublishAsync(8, attrs);
+            expectedPrefix = "POST /posts/8/unpublish ";
+          } else if ("statusPreview".equals(method)) {
+            future = client.posts().statusPreviewAsync(8, attrs);
+            expectedPrefix = "POST /posts/8/status_preview ";
+          } else {
+            future = client.posts().changeStatusAsync(8, attrs);
+            expectedPrefix = "POST /posts/8/change_status ";
+          }
+          assertTrue(fixture.awaitRequestReceived(2, TimeUnit.SECONDS));
+          assertTrue(future.cancel(true));
+          assertTrue(future.isCancelled());
+          Thread.sleep(150);
+          assertEquals(1, fixture.connectionCount(), method + " replayed after cancel");
+          assertTrue(pause.delays.isEmpty());
+          assertEquals(1, fixture.requests().size());
+          assertTrue(
+              fixture.requests().get(0).startsWith(expectedPrefix),
+              fixture.requests().get(0));
+        }
+      }
+    }
+  }
+
+  @Test
+  void publicationActionsMapAuthAndHttp200Errors() throws Exception {
+    for (String action : List.of(
+        "preview", "publish", "unpublish", "status_preview", "change_status")) {
+      String path = "/posts/7/" + action;
+      server.stubFor(post(urlEqualTo(path))
+          .withHeader("Authorization", equalTo("Bearer " + MISSING_TOKEN))
+          .willReturn(aResponse().withStatus(401).withBody(AUTH_ERROR)));
+      server.stubFor(post(urlEqualTo("/posts/46/" + action))
+          .willReturn(aResponse().withStatus(200).withBody(ERRORS_200)));
+    }
+    Map<String, Object> previewAttrs = TestSupport.map("version", 2, "status", "planned");
+    Map<String, Object> publishAttrs = TestSupport.map(
+        "version", 2, "status", "planned", "review", "post-review-token-7");
+    Map<String, Object> unpublishAttrs = TestSupport.map("version", 4);
+    Map<String, Object> statusAttrs = TestSupport.map(
+        "version", 4, "status", "planned", "update_both", false);
+    Map<String, Object> changeAttrs = TestSupport.map(
+        "version", 4, "status", "planned", "update_both", false,
+        "review", "status-review-token-8");
+    TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+    try (GistClient client = client();
+        GistClient missing = client(MISSING_TOKEN, 0, pause)) {
+      for (boolean async : new boolean[] {false, true}) {
+        assertApiError(
+            callFailure(
+                async,
+                () -> missing.posts().preview(7, previewAttrs),
+                () -> missing.posts().previewAsync(7, previewAttrs)),
+            AuthenticationError.class, 401, "authentication_failed",
+            "Access token is missing in the request", AUTH_ERROR);
+        assertApiError(
+            callFailure(
+                async,
+                () -> missing.posts().publish(7, publishAttrs),
+                () -> missing.posts().publishAsync(7, publishAttrs)),
+            AuthenticationError.class, 401, "authentication_failed",
+            "Access token is missing in the request", AUTH_ERROR);
+        assertApiError(
+            callFailure(
+                async,
+                () -> missing.posts().unpublish(7, unpublishAttrs),
+                () -> missing.posts().unpublishAsync(7, unpublishAttrs)),
+            AuthenticationError.class, 401, "authentication_failed",
+            "Access token is missing in the request", AUTH_ERROR);
+        assertApiError(
+            callFailure(
+                async,
+                () -> missing.posts().statusPreview(7, statusAttrs),
+                () -> missing.posts().statusPreviewAsync(7, statusAttrs)),
+            AuthenticationError.class, 401, "authentication_failed",
+            "Access token is missing in the request", AUTH_ERROR);
+        assertApiError(
+            callFailure(
+                async,
+                () -> missing.posts().changeStatus(7, changeAttrs),
+                () -> missing.posts().changeStatusAsync(7, changeAttrs)),
+            AuthenticationError.class, 401, "authentication_failed",
+            "Access token is missing in the request", AUTH_ERROR);
+
+        assertApiError(
+            callFailure(
+                async,
+                () -> client.posts().preview(46, previewAttrs),
+                () -> client.posts().previewAsync(46, previewAttrs)),
+            UnprocessableEntityError.class, 200, null,
+            "Something went wrong. Please try again later.", ERRORS_200);
+        assertApiError(
+            callFailure(
+                async,
+                () -> client.posts().publish(46, publishAttrs),
+                () -> client.posts().publishAsync(46, publishAttrs)),
+            UnprocessableEntityError.class, 200, null,
+            "Something went wrong. Please try again later.", ERRORS_200);
+        assertApiError(
+            callFailure(
+                async,
+                () -> client.posts().unpublish(46, unpublishAttrs),
+                () -> client.posts().unpublishAsync(46, unpublishAttrs)),
+            UnprocessableEntityError.class, 200, null,
+            "Something went wrong. Please try again later.", ERRORS_200);
+        assertApiError(
+            callFailure(
+                async,
+                () -> client.posts().statusPreview(46, statusAttrs),
+                () -> client.posts().statusPreviewAsync(46, statusAttrs)),
+            UnprocessableEntityError.class, 200, null,
+            "Something went wrong. Please try again later.", ERRORS_200);
+        assertApiError(
+            callFailure(
+                async,
+                () -> client.posts().changeStatus(46, changeAttrs),
+                () -> client.posts().changeStatusAsync(46, changeAttrs)),
+            UnprocessableEntityError.class, 200, null,
+            "Something went wrong. Please try again later.", ERRORS_200);
+      }
+      assertTrue(pause.delays.isEmpty());
+    }
+    server.verify(20, postRequestedFor(anyUrl()));
+    server.verify(20, anyRequestedFor(anyUrl()));
   }
 
   @Test

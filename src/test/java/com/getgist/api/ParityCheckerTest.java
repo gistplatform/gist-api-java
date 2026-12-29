@@ -138,6 +138,13 @@ class ParityCheckerTest {
     assertOperation(discovery, "posts.find", "com.getgist.api.Posts", "find", 1);
     assertOperation(discovery, "posts.create", "com.getgist.api.Posts", "create", 1);
     assertOperation(discovery, "posts.update", "com.getgist.api.Posts", "update", 1);
+    assertOperation(discovery, "posts.preview", "com.getgist.api.Posts", "preview", 1);
+    assertOperation(discovery, "posts.publish", "com.getgist.api.Posts", "publish", 1);
+    assertOperation(discovery, "posts.unpublish", "com.getgist.api.Posts", "unpublish", 1);
+    assertOperation(
+        discovery, "posts.status_preview", "com.getgist.api.Posts", "statusPreview", 1);
+    assertOperation(
+        discovery, "posts.change_status", "com.getgist.api.Posts", "changeStatus", 1);
     assertOperation(
         discovery, "conversations.convert_to_ticket", "com.getgist.api.Conversations",
         "convertToTicket", 1);
@@ -167,7 +174,7 @@ class ParityCheckerTest {
     String report = result.render();
     assertTrue(report.contains("PARITY OK"), report);
     assertTrue(
-        report.contains("SUMMARY: operations=183/183 sync, 183/183 async; cases=548/548"),
+        report.contains("SUMMARY: operations=188/188 sync, 188/188 async; cases=558/558"),
         report);
     assertTrue(report.contains("contacts.list | class=com.getgist.api.Contacts"), report);
     assertTrue(report.contains("CORE-001 | tests=case_CORE_001()"), report);
@@ -286,6 +293,24 @@ class ParityCheckerTest {
         untestedPosts.render().contains("untested operation mapping: posts.update"),
         untestedPosts.render());
 
+    ObjectNode missingPublicationMapping = loadManifestNode();
+    ((ObjectNode) missingPublicationMapping.get("operation_tests")).remove("posts.change_status");
+    Path publicationManifest = tempDir.resolve("missing-publication-mapping-manifest.json");
+    Path publicationExecuted = tempDir.resolve("missing-publication-mapping-executed.json");
+    writeJson(publicationManifest, missingPublicationMapping);
+    writeJson(publicationExecuted, validExecuted(missingPublicationMapping));
+    ParityChecker.Result untestedPublication =
+        ParityChecker.check(
+            projectRoot(),
+            projectRoot().resolve("target").resolve("classes"),
+            publicationManifest,
+            publicationExecuted,
+            null);
+    assertTrue(
+        untestedPublication.render().contains(
+            "untested operation mapping: posts.change_status"),
+        untestedPublication.render());
+
     ObjectNode incompleteManifest = loadManifestNode();
     ArrayNode cases = (ArrayNode) incompleteManifest.get("cases");
     for (int i = cases.size() - 1; i >= 0; i--) {
@@ -314,7 +339,8 @@ class ParityCheckerTest {
         new String[] {
           "RES-320", "RES-328", "RES-338", "RES-340", "RES-346", "RES-354", "RES-362",
           "RES-374", "RES-380", "RES-388", "RES-396", "RES-400", "RES-402", "RES-404",
-          "RES-406", "RES-408", "RES-410", "RES-412", "RES-414", "RES-416"
+          "RES-406", "RES-408", "RES-410", "RES-412", "RES-414", "RES-416",
+          "RES-418", "RES-420", "RES-422", "RES-424", "RES-426"
         }) {
       ObjectNode manifest = loadManifestNode();
       ArrayNode cases = (ArrayNode) manifest.get("cases");
@@ -344,7 +370,7 @@ class ParityCheckerTest {
     ArrayNode replacedCases = (ArrayNode) replaced.get("cases");
     for (int i = replacedCases.size() - 1; i >= 0; i--) {
       if ("RES-320".equals(replacedCases.get(i).asText())) {
-        replacedCases.set(i, "RES-417");
+        replacedCases.set(i, "RES-427");
       }
     }
     Path replacedManifest = tempDir.resolve("replaced-slice-manifest.json");
@@ -360,7 +386,7 @@ class ParityCheckerTest {
             null);
     assertFalse(replacedResult.ok, replacedResult.render());
     assertTrue(replacedResult.render().contains("RES-320"), replacedResult.render());
-    assertTrue(replacedResult.render().contains("unexpected cases: RES-417"), replacedResult.render());
+    assertTrue(replacedResult.render().contains("unexpected cases: RES-427"), replacedResult.render());
   }
 
   @Test
@@ -1236,6 +1262,79 @@ class ParityCheckerTest {
     assertTrue(
         mismatchedPostsReport.contains("overload parity mismatch"),
         mismatchedPostsReport);
+
+    String syncOnlyPublications =
+        "package com.getgist.api; public class Posts {"
+            + " public Object preview(Object id, java.util.Map<String, ?> attrs) { return null; }"
+            + " public Object publish(Object id, java.util.Map<String, ?> attrs) { return null; }"
+            + " public Object unpublish(Object id, java.util.Map<String, ?> attrs) {"
+            + " return null; }"
+            + " public Object statusPreview(Object id, java.util.Map<String, ?> attrs) {"
+            + " return null; }"
+            + " public Object changeStatus(Object id, java.util.Map<String, ?> attrs) {"
+            + " return null; } }";
+    Path publicationClasses =
+        compileFixture(
+            tempDir.resolve("missing-publication-async"),
+            mapOf("GistClient", postsClient, "Posts", syncOnlyPublications));
+    List<String> publicationOperations =
+        List.of(
+            "posts.preview",
+            "posts.publish",
+            "posts.unpublish",
+            "posts.status_preview",
+            "posts.change_status");
+    ParityChecker.DiscoveryResult missingPublicationAsync =
+        ParityChecker.discoverOperations(publicationClasses, publicationOperations);
+    String missingPublicationReport = missingPublicationAsync.render();
+    assertTrue(missingPublicationReport.contains("posts.preview"), missingPublicationReport);
+    assertTrue(missingPublicationReport.contains("previewAsync"), missingPublicationReport);
+    assertTrue(missingPublicationReport.contains("posts.publish"), missingPublicationReport);
+    assertTrue(missingPublicationReport.contains("publishAsync"), missingPublicationReport);
+    assertTrue(missingPublicationReport.contains("posts.unpublish"), missingPublicationReport);
+    assertTrue(missingPublicationReport.contains("unpublishAsync"), missingPublicationReport);
+    assertTrue(
+        missingPublicationReport.contains("posts.status_preview"), missingPublicationReport);
+    assertTrue(missingPublicationReport.contains("statusPreviewAsync"), missingPublicationReport);
+    assertTrue(missingPublicationReport.contains("posts.change_status"), missingPublicationReport);
+    assertTrue(missingPublicationReport.contains("changeStatusAsync"), missingPublicationReport);
+
+    String mismatchedAsync =
+        " public java.util.concurrent.CompletableFuture<Object> previewAsync("
+            + " Object id) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> publishAsync("
+            + " Object id) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> unpublishAsync("
+            + " Object id) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> statusPreviewAsync("
+            + " Object id) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> changeStatusAsync("
+            + " Object id) { return null; }";
+    String mismatchedPublications =
+        "package com.getgist.api; public class Posts {"
+            + " public Object preview(Object id, java.util.Map<String, ?> attrs) { return null; }"
+            + " public Object publish(Object id, java.util.Map<String, ?> attrs) { return null; }"
+            + " public Object unpublish(Object id, java.util.Map<String, ?> attrs) {"
+            + " return null; }"
+            + " public Object statusPreview(Object id, java.util.Map<String, ?> attrs) {"
+            + " return null; }"
+            + " public Object changeStatus(Object id, java.util.Map<String, ?> attrs) {"
+            + " return null; }"
+            + mismatchedAsync
+            + " }";
+    Path publicationMismatchClasses =
+        compileFixture(
+            tempDir.resolve("mismatched-publications"),
+            mapOf("GistClient", postsClient, "Posts", mismatchedPublications));
+    ParityChecker.DiscoveryResult mismatchedPublicationsResult =
+        ParityChecker.discoverOperations(publicationMismatchClasses, publicationOperations);
+    String mismatchedPublicationsReport = mismatchedPublicationsResult.render();
+    for (String operation : publicationOperations) {
+      assertTrue(mismatchedPublicationsReport.contains(operation), mismatchedPublicationsReport);
+    }
+    assertTrue(
+        mismatchedPublicationsReport.contains("overload parity mismatch"),
+        mismatchedPublicationsReport);
   }
 
   @Test
