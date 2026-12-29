@@ -9,6 +9,7 @@
 - Create customer and internal tickets, convert conversations and update tickets with synchronous and asynchronous methods.
 - Read private ticket notes and add notes, assign or clear assignment, and change status on internal tickets with synchronous and asynchronous methods.
 - Link and unlink internal tickets, share a linked ticket and delete a ticket with synchronous and asynchronous methods.
+- List, find, create and update ideas and preview or apply caller-approved status changes with synchronous and asynchronous methods.
 
 ## 1.0.0 (2026-12-19)
 

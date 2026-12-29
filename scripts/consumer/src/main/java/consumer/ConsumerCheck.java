@@ -42,6 +42,12 @@ public final class ConsumerCheck {
     AtomicInteger ticketUnlinks = new AtomicInteger();
     AtomicInteger ticketShares = new AtomicInteger();
     AtomicInteger ticketDeletes = new AtomicInteger();
+    AtomicInteger ideaLists = new AtomicInteger();
+    AtomicInteger ideaFinds = new AtomicInteger();
+    AtomicInteger ideaCreates = new AtomicInteger();
+    AtomicInteger ideaUpdates = new AtomicInteger();
+    AtomicInteger ideaPreviews = new AtomicInteger();
+    AtomicInteger ideaChanges = new AtomicInteger();
 
     HttpServer server = HttpServer.create(
         new InetSocketAddress("127.0.0.1", 0), 0);
@@ -229,6 +235,74 @@ public final class ConsumerCheck {
         respond(exchange, 200, "{\"ticket\":{\"id\":10,\"title\":\"Deleted\"}}");
       } else {
         respond(exchange, 404, "{\"errors\":[\"unexpected ticket delete\"]}");
+      }
+    });
+    server.createContext("/ideas/42/status_preview", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("POST".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && "{\"status\":\"planned\",\"update_both\":false}".equals(body)) {
+        ideaPreviews.incrementAndGet();
+        respond(exchange, 200,
+            "{\"preview\":{\"topic_id\":42,\"idea\":\"open\",\"next_idea\":\"planned\","
+                + "\"review\":\"consumer-review-42\",\"can_update_both\":true}}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected idea status preview\"]}");
+      }
+    });
+    server.createContext("/ideas/42/change_status", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("POST".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && ("{\"status\":\"planned\",\"update_both\":false,"
+              + "\"review\":\"consumer-review-42\"}").equals(body)) {
+        ideaChanges.incrementAndGet();
+        respond(exchange, 200,
+            "{\"idea\":{\"id\":42,\"status\":\"planned\",\"description\":null}}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected idea status change\"]}");
+      }
+    });
+    server.createContext("/ideas/42", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("PATCH".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && "{\"description\":null}".equals(body)) {
+        ideaUpdates.incrementAndGet();
+        respond(exchange, 200,
+            "{\"idea\":{\"id\":42,\"title\":\"Export reports as CSV\","
+                + "\"description\":null,\"status\":\"open\"}}");
+      } else if ("GET".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null) {
+        ideaFinds.incrementAndGet();
+        respond(exchange, 200,
+            "{\"idea\":{\"id\":42,\"title\":\"Export reports as CSV\","
+                + "\"description\":\"Download the filtered report.\",\"status\":\"open\"}}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected idea request\"]}");
+      }
+    });
+    server.createContext("/ideas", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("POST".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && "{\"title\":\"Roadmap\"}".equals(body)) {
+        ideaCreates.incrementAndGet();
+        respond(exchange, 200,
+            "{\"idea\":{\"id\":42,\"title\":\"Roadmap\",\"description\":null}}");
+      } else if ("GET".equals(exchange.getRequestMethod())
+          && "q=export+report&status=open".equals(exchange.getRequestURI().getRawQuery())) {
+        ideaLists.incrementAndGet();
+        respond(exchange, 200,
+            "{\"ideas\":[{\"id\":42,\"title\":\"Export reports as CSV\","
+                + "\"description\":\"Download the filtered report.\",\"status\":\"open\"}],"
+                + "\"total_count\":1,\"pages\":{}}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected ideas request\"]}");
       }
     });
     server.start();
@@ -442,10 +516,87 @@ public final class ConsumerCheck {
             "tickets.deleteAsync returned " + deletedAsync);
         check(ticketDeletes.get() == 2,
             "expected two DELETE /tickets/10 requests, got " + ticketDeletes.get());
+        Map<String, Object> ideaQuery = new LinkedHashMap<>();
+        ideaQuery.put("q", "export report");
+        ideaQuery.put("status", "open");
+        Page ideas = client.ideas().list(ideaQuery);
+        check(ideas.size() == 1 && ideas.get(0).get("id").asInt() == 42,
+            "ideas.list returned " + ideas.records());
+        Page ideasAsync = client.ideas().listAsync(ideaQuery).get(5, TimeUnit.SECONDS);
+        check(ideasAsync.size() == 1 && ideasAsync.get(0).get("id").asInt() == 42,
+            "ideas.listAsync returned " + ideasAsync.records());
+        check(ideaLists.get() == 2,
+            "expected two GET /ideas requests, got " + ideaLists.get());
+        JsonNode foundIdea = client.ideas().find(42);
+        check(foundIdea.get("id").asInt() == 42
+                && "open".equals(foundIdea.path("status").asText()),
+            "ideas.find returned " + foundIdea);
+        JsonNode foundIdeaAsync = client.ideas().findAsync(42).get(5, TimeUnit.SECONDS);
+        check(foundIdeaAsync.get("id").asInt() == 42
+                && "Download the filtered report.".equals(
+                    foundIdeaAsync.path("description").asText()),
+            "ideas.findAsync returned " + foundIdeaAsync);
+        check(ideaFinds.get() == 2,
+            "expected two GET /ideas/42 requests, got " + ideaFinds.get());
+        Map<String, Object> createIdea = new LinkedHashMap<>();
+        createIdea.put("title", "Roadmap");
+        JsonNode createdIdea = client.ideas().create(createIdea);
+        check(createdIdea.get("id").asInt() == 42
+                && "Roadmap".equals(createdIdea.path("title").asText()),
+            "ideas.create returned " + createdIdea);
+        JsonNode createdIdeaAsync = client.ideas().createAsync(createIdea)
+            .get(5, TimeUnit.SECONDS);
+        check(createdIdeaAsync.get("id").asInt() == 42
+                && "Roadmap".equals(createdIdeaAsync.path("title").asText()),
+            "ideas.createAsync returned " + createdIdeaAsync);
+        check(ideaCreates.get() == 2,
+            "expected two POST /ideas requests, got " + ideaCreates.get());
+        Map<String, Object> clearDescription = new LinkedHashMap<>();
+        clearDescription.put("description", null);
+        JsonNode clearedIdea = client.ideas().update(42, clearDescription);
+        check(clearedIdea.get("id").asInt() == 42
+                && clearedIdea.get("description").isNull(),
+            "ideas.update returned " + clearedIdea);
+        JsonNode clearedIdeaAsync = client.ideas().updateAsync(42, clearDescription)
+            .get(5, TimeUnit.SECONDS);
+        check(clearedIdeaAsync.get("id").asInt() == 42
+                && clearedIdeaAsync.get("description").isNull(),
+            "ideas.updateAsync returned " + clearedIdeaAsync);
+        check(ideaUpdates.get() == 2,
+            "expected two PATCH /ideas/42 requests, got " + ideaUpdates.get());
+        Map<String, Object> previewAttrs = new LinkedHashMap<>();
+        previewAttrs.put("status", "planned");
+        previewAttrs.put("update_both", false);
+        JsonNode preview = client.ideas().statusPreview(42, previewAttrs);
+        check("consumer-review-42".equals(preview.path("review").asText())
+                && "planned".equals(preview.path("next_idea").asText()),
+            "ideas.statusPreview returned " + preview);
+        JsonNode previewAsync = client.ideas().statusPreviewAsync(42, previewAttrs)
+            .get(5, TimeUnit.SECONDS);
+        check("consumer-review-42".equals(previewAsync.path("review").asText())
+                && previewAsync.path("can_update_both").asBoolean(),
+            "ideas.statusPreviewAsync returned " + previewAsync);
+        check(ideaPreviews.get() == 2,
+            "expected two POST /ideas/42/status_preview requests, got "
+                + ideaPreviews.get());
+        Map<String, Object> changeAttrs = new LinkedHashMap<>();
+        changeAttrs.put("status", preview.path("next_idea").asText());
+        changeAttrs.put("update_both", false);
+        changeAttrs.put("review", preview.path("review").asText());
+        JsonNode changedIdea = client.ideas().changeStatus(42, changeAttrs);
+        check("planned".equals(changedIdea.path("status").asText()),
+            "ideas.changeStatus returned " + changedIdea);
+        JsonNode changedIdeaAsync = client.ideas().changeStatusAsync(42, changeAttrs)
+            .get(5, TimeUnit.SECONDS);
+        check("planned".equals(changedIdeaAsync.path("status").asText()),
+            "ideas.changeStatusAsync returned " + changedIdeaAsync);
+        check(ideaChanges.get() == 2,
+            "expected two POST /ideas/42/change_status requests, got "
+                + ideaChanges.get());
       }
       System.out.println("CONSUMER CHECK OK: id=123 sync/async, ticket reads, search, writes, "
-          + "activity, linking and deletion sync/async, lazy page two fetched once, java="
-          + System.getProperty("java.version"));
+          + "activity, linking and deletion, ideas reads, writes and reviewed status changes "
+          + "sync/async, lazy page two fetched once, java=" + System.getProperty("java.version"));
     } finally {
       server.stop(0);
     }

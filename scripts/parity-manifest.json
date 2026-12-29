@@ -1,5 +1,5 @@
 {
-  "contract_sha256": "7f4bae802010c13316642a5eb9cffb9127c2b42b707e4f8ba5020873abb7b64d",
+  "contract_sha256": "3987de19b93870f6fa46ebe21b436cdc6b942e952bd491a9e9ce0328b1e2b6db",
   "operations": [
     "client.token_info",
     "contacts.list",
@@ -156,7 +156,13 @@
     "tickets.link",
     "tickets.unlink",
     "tickets.share",
-    "tickets.delete"
+    "tickets.delete",
+    "ideas.list",
+    "ideas.find",
+    "ideas.create",
+    "ideas.update",
+    "ideas.status_preview",
+    "ideas.change_status"
   ],
   "cases": [
     "CORE-001",
@@ -652,7 +658,19 @@
     "RES-359",
     "RES-360",
     "RES-361",
-    "RES-362"
+    "RES-362",
+    "RES-363",
+    "RES-364",
+    "RES-365",
+    "RES-366",
+    "RES-367",
+    "RES-368",
+    "RES-369",
+    "RES-370",
+    "RES-371",
+    "RES-372",
+    "RES-373",
+    "RES-374"
   ],
   "operation_tests": {
     "client.token_info": [
@@ -1122,6 +1140,24 @@
     ],
     "tickets.delete": [
       "TicketsLinkingTest::deleteSendsNoBodyAndReturnsDeletedTicket"
+    ],
+    "ideas.list": [
+      "IdeasTest::listRequestsFiltersAndReturnsIdeasPage"
+    ],
+    "ideas.find": [
+      "IdeasTest::findFetchesIdeaAndUnwrapsEnvelope"
+    ],
+    "ideas.create": [
+      "IdeasTest::createPostsFlatIdeaAttributesAndUnwrapsIdeaEnvelope"
+    ],
+    "ideas.update": [
+      "IdeasTest::updatePatchesFlatIdeaAttributesAndUnwrapsIdeaEnvelope"
+    ],
+    "ideas.status_preview": [
+      "IdeasTest::statusPreviewPostsStatusAndUnwrapsReviewPreview"
+    ],
+    "ideas.change_status": [
+      "IdeasTest::changeStatusAppliesCallerApprovedReviewAndUnwrapsIdea"
     ]
   }
 }

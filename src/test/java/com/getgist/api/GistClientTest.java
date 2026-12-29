@@ -449,6 +449,7 @@ class GistClientTest {
       assertSame(client.ticketTypes(), client.ticketTypes());
       assertSame(client.ticketStates(), client.ticketStates());
       assertSame(client.tickets(), client.tickets());
+      assertSame(client.ideas(), client.ideas());
       assertSame(client.assets(), client.assets());
       assertSame(client.newsCenters(), client.newsCenters());
       assertSame(client.newsItems(), client.newsItems());
@@ -468,6 +469,7 @@ class GistClientTest {
       assertInstanceOf(TicketTypes.class, client.ticketTypes());
       assertInstanceOf(TicketStates.class, client.ticketStates());
       assertInstanceOf(Tickets.class, client.tickets());
+      assertInstanceOf(Ideas.class, client.ideas());
       assertInstanceOf(Assets.class, client.assets());
       assertInstanceOf(NewsCenters.class, client.newsCenters());
       assertInstanceOf(NewsItems.class, client.newsItems());

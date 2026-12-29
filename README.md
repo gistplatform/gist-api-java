@@ -1,6 +1,6 @@
 # gist-api-java
 
-A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents, article redirects, ticket types, ticket states, tickets, ticket writes, private ticket activity and ticket linking, sharing and deletion, news, file uploads and ecommerce.
+A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents, article redirects, ticket types, ticket states, tickets, ticket writes, private ticket activity and ticket linking, sharing and deletion, ideas and reviewed idea status changes, news, file uploads and ecommerce.
 
 Resource methods return Jackson `JsonNode` values: the API's JSON with its outer wrapper removed where the resource method identifies one. List methods return a `Page` (see [Pagination](#pagination)). Every synchronous operation has a `CompletableFuture` counterpart with an `Async` suffix. Attributes and filters are passed as `Map<String, ?>` with literal API field names; caller input is never mutated.
 
@@ -138,6 +138,9 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `teams`, `teammates` | Yes |
 | `ticketTypes`, `ticketStates`, `tickets.list`, `tickets.find`, `tickets.search`, `tickets.messages` | Yes with `read_tickets` scope |
 | `tickets.create`, `tickets.update`, `tickets.addNote`, `tickets.assign`, `tickets.changeStatus`, `tickets.link`, `tickets.unlink`, `tickets.share`, `tickets.delete`, `conversations.convertToTicket` | Yes with `write_tickets`; customer creation and conversion also need `write_conversations` |
+| `ideas.list`, `ideas.find` | Yes with `read_ideas` scope |
+| `ideas.create`, `ideas.update` | Yes with `write_ideas` scope |
+| `ideas.statusPreview`, `ideas.changeStatus` | Yes with `publish_feedback` scope |
 | `client.tokenInfo` | Yes, with any valid token |
 | Subscription types, segments, forms, campaigns, companies, company properties, notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news and ecommerce | No: API key only |
 
@@ -655,6 +658,44 @@ JsonNode deletedTicket = client.tickets().delete(10, Map.of("from", Map.of("type
 
 `tickets.link(ticketId, attrs)` sends `POST /tickets/{ticket_id}/link` with `conversation_id` and optional actor fields in the JSON body, and `tickets.unlink(ticketId, attrs)` sends `DELETE /tickets/{ticket_id}/link` with `conversation_id` and optional actor fields in the JSON body, never in the query string. Both unwrap the `ticket` envelope: `link` returns the ticket with `linked_conversation_id` set and `unlink` returns it cleared. `tickets.share(ticketId)` and `tickets.share(ticketId, attrs)` send `POST /tickets/{ticket_id}/share`, sending an empty JSON object `{}` when attributes are omitted, and return the ticket with `shared: true`; sharing requires a paid plan and a linked, shareable ticket. `tickets.delete(id)` sends `DELETE /tickets/{id}` with no body or `Content-Type`; `tickets.delete(id, attrs)` sends the optional actor as a JSON body. All four act on internal tickets, unwrap the `ticket` envelope (including the deleted record returned by `delete` with HTTP 200), preserve optional actor shapes (`teammate_id`, `email`, or `from` with bot or teammate type) literally, and surface server refusals such as `other_contact`, `shared`, `already_shared` and `use_conversation` as typed errors. They require `write_tickets` (full API key or OAuth), reject read-only keys with `403`, validate the ticket ID locally before I/O, and are never retried after an uncertain response, read timeout or 5xx (429 retries still apply). Every call has an `Async` counterpart returning `CompletableFuture`.
 
+## Ideas
+
+```java
+// List ideas (filters: q, status, page, per_page up to 60)
+Page ideas = client.ideas().list(Map.of(
+    "q", "export report", "status", "open", "page", 1, "per_page", 20));
+ideas.forEach(idea -> System.out.println(idea.path("title").asText()));
+Page nextIdeas = ideas.nextPage(); // follows pages.next with the filters preserved
+
+// Find, create and edit (flat attributes only; description null clears, omission preserves)
+JsonNode idea = client.ideas().find(42);
+JsonNode created = client.ideas().create(Map.of(
+    "title", "Export reports as CSV",
+    "description", "Download the filtered report."));
+Map<String, Object> clearDescription = new LinkedHashMap<>();
+clearDescription.put("description", null);
+JsonNode updated = client.ideas().update(42, clearDescription);
+JsonNode renamed = client.ideas().update(42, Map.of("title", "Export filtered reports"));
+
+// Preview a status change and inspect the review token before applying it
+Map<String, Object> previewAttrs = new LinkedHashMap<>();
+previewAttrs.put("status", "in_progress");
+previewAttrs.put("update_both", false); // explicit false is preserved
+JsonNode preview = client.ideas().statusPreview(42, previewAttrs);
+String review = preview.get("review").asText();
+
+// Separate caller-approved step: submit the same status, update_both and review
+Map<String, Object> changeAttrs = new LinkedHashMap<>();
+changeAttrs.put("status", "in_progress");
+changeAttrs.put("update_both", false);
+changeAttrs.put("review", review);
+JsonNode changed = client.ideas().changeStatus(42, changeAttrs);
+```
+
+`ideas.list` returns a `Page` of `ideas` records with `pages` metadata; `q` and `status` filters stay on `nextPage()`/`nextPageAsync()`/`autoPagingIterable()` links, and an empty `{"ideas":[],"pages":{}}` result gives an empty page. `ideas.find` uses the idea ID (not a linked post ID) and unwraps `idea`; missing, hidden, foreign or merged ideas raise `NotFoundError`. `ideas.create` sends `POST /ideas` and `ideas.update` sends `PATCH /ideas/{id}` with flat `title`/`description` attributes, unwrapping `idea`; explicit JSON `null` clears a description while omitting it preserves the existing one, and neither call injects a post version or publishes a post.
+
+`ideas.statusPreview(id, attrs)` sends `status` and optional `update_both` (no `version` or `review`) to `/ideas/{id}/status_preview` and unwraps `preview`; it makes no write. `ideas.changeStatus(id, attrs)` repeats `status` and optional `update_both` plus a caller-supplied `review` from that preview and unwraps the updated `idea`. An explicit `update_both: false` stays false in both calls. A stale or mismatched review, or an unsupported `update_both: true`, raises plain `ApiError` with status `409` and code `not_valid`; the SDK never refreshes the review, auto-applies a preview or resubmits a stale change. Callers must preview again and approve explicitly. Status calls also require portal availability with posts ready; otherwise they raise `NotFoundError`. Ideas reads require `read_ideas`, writes `write_ideas`, and status preview/change `publish_feedback` (or API keys; read-only keys can only read). Writes are never retried after an uncertain response, read timeout, reset or 5xx; 429 retries still apply. Every call has an `Async` counterpart returning `CompletableFuture`.
+
 ## Assets
 
 ```java
@@ -931,7 +972,7 @@ From the SDK checkout, with a JDK 11+ and Maven on `PATH`:
 mvn clean verify
 ```
 
-This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 156 operations in both synchronous and `Async` form and 494 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
+This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 162 operations in both synchronous and `Async` form and 506 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
 
 ```sh
 scripts/parity
