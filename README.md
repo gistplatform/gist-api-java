@@ -737,17 +737,20 @@ linearCreate.put("projects_developer_app_id", 9);
 JsonNode createdLinear = client.ideaIssues().create(42, linearCreate);
 
 // Alternative: create a GitHub issue using strings from the returned github_destination
-JsonNode listed = client.ideaIssues().list(42);
-JsonNode githubDestination = listed.get("github_destination");
-Map<String, Object> githubCreate = new LinkedHashMap<>();
-githubCreate.put("provider", "github");
-githubCreate.put("title", "Export reports");
-githubCreate.put("request_id", "gh-1");
-githubCreate.put("confirm", true);
-githubCreate.put("repository", githubDestination.get("repository").asText());
-githubCreate.put("repository_id", githubDestination.get("repository_id").asText());
-githubCreate.put("visibility", githubDestination.get("visibility").asText());
-JsonNode createdGithub = client.ideaIssues().create(42, githubCreate);
+JsonNode githubDestination = issues.path("github_destination");
+if (githubDestination.path("repository").isTextual()
+    && githubDestination.path("repository_id").isTextual()
+    && githubDestination.path("visibility").isTextual()) {
+  Map<String, Object> githubCreate = new LinkedHashMap<>();
+  githubCreate.put("provider", "github");
+  githubCreate.put("title", "Export reports");
+  githubCreate.put("request_id", "gh-1");
+  githubCreate.put("confirm", true);
+  githubCreate.put("repository", githubDestination.get("repository").asText());
+  githubCreate.put("repository_id", githubDestination.get("repository_id").asText());
+  githubCreate.put("visibility", githubDestination.get("visibility").asText());
+  JsonNode createdGithub = client.ideaIssues().create(42, githubCreate);
+}
 
 // Alternative: create a Jira issue with scalar string and numeric fields
 Map<String, Object> jiraFields = new LinkedHashMap<>();
