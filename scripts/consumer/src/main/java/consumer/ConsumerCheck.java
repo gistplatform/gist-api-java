@@ -1012,25 +1012,25 @@ public final class ConsumerCheck {
         JsonNode extractedInsight = client.insights().extract(extractInsight);
         check("queued".equals(extractedInsight.path("status").asText())
                 && !extractedInsight.has("extraction"),
-            "insights.extract returned " + extractedInsight);
+            "insights.extract returned an unexpected extraction");
         JsonNode extractedInsightAsync = client.insights().extractAsync(extractInsight)
             .get(5, TimeUnit.SECONDS);
         check("queued".equals(extractedInsightAsync.path("status").asText())
                 && !extractedInsightAsync.has("extraction"),
-            "insights.extractAsync returned " + extractedInsightAsync);
+            "insights.extractAsync returned an unexpected extraction");
         check(insightExtractions.get() == 2,
             "expected two POST /insights/extractions requests, got " + insightExtractions.get());
         JsonNode fetchedExtraction = client.insights().extraction("interview-42");
         check("completed".equals(fetchedExtraction.path("status").asText())
                 && fetchedExtraction.path("candidates").size() == 1
                 && !fetchedExtraction.has("extraction"),
-            "insights.extraction returned " + fetchedExtraction);
+            "insights.extraction returned an unexpected extraction");
         JsonNode fetchedExtractionAsync = client.insights().extractionAsync("interview-42")
             .get(5, TimeUnit.SECONDS);
         check("completed".equals(fetchedExtractionAsync.path("status").asText())
                 && fetchedExtractionAsync.path("candidates").size() == 1
                 && !fetchedExtractionAsync.has("extraction"),
-            "insights.extractionAsync returned " + fetchedExtractionAsync);
+            "insights.extractionAsync returned an unexpected extraction");
         check(insightExtractionFetches.get() == 2,
             "expected two GET /insights/extractions/interview-42 requests, got "
                 + insightExtractionFetches.get());

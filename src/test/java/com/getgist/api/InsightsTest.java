@@ -206,7 +206,7 @@ class InsightsTest {
   private static void assertNoSecrets(String diagnostic, String... secrets) {
     assertNotNull(diagnostic);
     for (String secret : secrets) {
-      assertFalse(diagnostic.contains(secret), "diagnostic leaked " + secret);
+      assertFalse(diagnostic.contains(secret), "diagnostic contained sensitive data");
     }
   }
 
