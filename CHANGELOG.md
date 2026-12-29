@@ -6,6 +6,7 @@
 - Read and update collection and Help Center home contents with synchronous and asynchronous methods.
 - Discover ticket types and states and retrieve tickets with synchronous and asynchronous methods.
 - Search tickets with nested filter criteria, time filters and cursor pagination in synchronous and asynchronous methods.
+- Create customer and internal tickets, convert conversations and update tickets with synchronous and asynchronous methods.
 
 ## 1.0.0 (2026-12-19)
 

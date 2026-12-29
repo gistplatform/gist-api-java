@@ -1,5 +1,5 @@
 {
-  "contract_sha256": "410ce27b337bb62a60fe7c8aed18bb4450d72bd3978c78a11e2e095b3d1238ed",
+  "contract_sha256": "c19e6f73fd79fc42fbda3fc857d6366b02f65e61c6b11f432eb92843e4437062",
   "operations": [
     "client.token_info",
     "contacts.list",
@@ -145,7 +145,10 @@
     "ticket_states.list",
     "tickets.list",
     "tickets.find",
-    "tickets.search"
+    "tickets.search",
+    "tickets.create",
+    "conversations.convert_to_ticket",
+    "tickets.update"
   ],
   "cases": [
     "CORE-001",
@@ -619,7 +622,13 @@
     "RES-337",
     "RES-338",
     "RES-339",
-    "RES-340"
+    "RES-340",
+    "RES-341",
+    "RES-342",
+    "RES-343",
+    "RES-344",
+    "RES-345",
+    "RES-346"
   ],
   "operation_tests": {
     "client.token_info": [
@@ -1056,6 +1065,15 @@
     ],
     "tickets.search": [
       "TicketsSearchTest::searchPostsNestedFilterQueryWithTimeFiltersAndReturnsTicketsList"
+    ],
+    "tickets.create": [
+      "TicketsTest::createCustomerTicketPostsContactMessageActorAndFields"
+    ],
+    "conversations.convert_to_ticket": [
+      "ConversationsTest::convertToTicketPostsConversionAttributesAndUnwraps201TicketEnvelope"
+    ],
+    "tickets.update": [
+      "TicketsTest::updatePatchesTicketAttributesAndUnwrapsTicketEnvelope"
     ]
   }
 }

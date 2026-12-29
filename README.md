@@ -1,6 +1,6 @@
 # gist-api-java
 
-A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents, article redirects, ticket types, ticket states and tickets, news, file uploads and ecommerce.
+A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents, article redirects, ticket types, ticket states, tickets and ticket writes, news, file uploads and ecommerce.
 
 Resource methods return Jackson `JsonNode` values: the API's JSON with its outer wrapper removed where the resource method identifies one. List methods return a `Page` (see [Pagination](#pagination)). Every synchronous operation has a `CompletableFuture` counterpart with an `Async` suffix. Attributes and filters are passed as `Map<String, ?>` with literal API field names; caller input is never mutated.
 
@@ -136,7 +136,8 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `events.track` | No: API key only |
 | `tags` | Yes |
 | `teams`, `teammates` | Yes |
-| `ticketTypes`, `ticketStates`, `tickets` | Yes with `read_tickets` scope |
+| `ticketTypes`, `ticketStates`, `tickets.list`, `tickets.find`, `tickets.search` | Yes with `read_tickets` scope |
+| `tickets.create`, `tickets.update`, `conversations.convertToTicket` | Yes with `write_tickets`; customer creation and conversion also need `write_conversations` |
 | `client.tokenInfo` | Yes, with any valid token |
 | Subscription types, segments, forms, campaigns, companies, company properties, notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news and ecommerce | No: API key only |
 
@@ -593,11 +594,40 @@ Page searchedTickets = client.tickets().search(ticketFilter, Map.of(
     "page", 2, "per_page", 10, "order_by", "created_at", "order", "asc",
     "created_since", 1735000000L, "updated_since", 1735000100L));
 Page nextSearchedTickets = searchedTickets.nextPage(); // re-POSTs the same filter_query body
+
+// Customer ticket with contact, first message, actor and custom fields
+Map<String, Object> customerAttrs = new LinkedHashMap<>();
+customerAttrs.put("ticket_type_id", 9);
+customerAttrs.put("title", "Refund");
+customerAttrs.put("contact", Map.of("email", "ada@example.com"));
+customerAttrs.put("message", Map.of(
+    "body", "I was charged twice", "from", Map.of("type", "contact")));
+customerAttrs.put("fields", Map.of("14", "Size", "15", true));
+customerAttrs.put("skip_notifications", false);
+customerAttrs.put("teammate_id", 5);
+JsonNode customerTicket = client.tickets().create(customerAttrs);
+
+// Internal ticket: omitted team_assigned_id uses the type default; explicit null keeps no team
+Map<String, Object> internalAttrs = new LinkedHashMap<>();
+internalAttrs.put("ticket_type_id", 10);
+internalAttrs.put("title", "Stock");
+internalAttrs.put("contact", Map.of("id", 42));
+internalAttrs.put("team_assigned_id", null);
+JsonNode internalTicket = client.tickets().create(internalAttrs);
+
+// Convert a conversation and update a ticket
+JsonNode converted = client.conversations().convertToTicket(42, Map.of(
+    "ticket_type_id", 9, "title", "Charged twice", "skip_notifications", false));
+JsonNode updatedTicket = client.tickets().update(7, Map.of(
+    "title", "Recount", "fields", Map.of("14", "Billing", "17", false),
+    "skip_notifications", false));
 ```
 
 `ticketTypes.list` and `ticketStates.list` return a `Page` for one response with empty metadata and no next page; `ticketStates.list` includes archived states. `archived` is sent literally, so only `archived: true` selects archived ticket types; an archived type returns `404` on `find(7)` unless `archived: true` is passed. `tickets.list` reads `tickets` records and `pages` metadata; an empty `{"tickets":{}}` result is an empty `Page`, and invalid paging or filters are server errors (`BadRequestError`). `nextPage()`/`nextPageAsync()` and `autoPagingIterable()` follow the server's `next` link preserving filters, sort and the opaque `starting_after` cursor, including the ascending `updated_at` `.bound` suffix. `tickets.find` unwraps the `ticket` envelope and preserves unknown fields; unavailable ticket workspaces or missing tickets raise `NotFoundError`. Ticket reads allow OAuth tokens with the `read_tickets` scope as well as API keys. Every call has an `Async` counterpart returning `CompletableFuture`.
 
 `tickets.search` always sends `POST /tickets/search` with `{"filter_query": ...}` in the JSON body (defaulting to `[]` when omitted) and sends `page`, `per_page` (max 150), `order`, `order_by`/`sort`, `starting_after`, `created_since` and `updated_since` (Unix seconds) in the query string. `search()`, `search(Object filterQuery)`, `search(Map<String, ?> params)` and `search(Object filterQuery, Map<String, ?> params)` mirror `conversations.search`; `search(Map)` is the query-options overload. `nextPage()`, `nextPageAsync()` and `autoPagingIterable()` re-POST the snapshotted original body, never GET, stop on a repeated next link and end at an empty `{"tickets":{}}` object; a POST 503 is not retried. Ticket search allows OAuth `read_tickets` tokens, full API keys and read-only API keys through the server's POST allowlist. See the API reference for the [`filter_query` schema](https://developers.getgist.com/api/#search-tickets).
+
+`tickets.create` sends `POST /tickets`, `conversations.convertToTicket(conversationId, attrs)` sends `POST /conversations/{conversation_id}/convert` and `tickets.update(id, attrs)` sends `PATCH /tickets/{id}`; each unwraps the `ticket` envelope and preserves unknown fields. Customer creation takes `ticket_type_id`, `title`, exactly one of `contact.id`/`user_id`/`email`, a `message` with `body` and `from`, plus actor fields (`teammate_id`, `email` or `from`). Internal creation takes `conversation_id`, `team_assigned_id` and `teammate_assigned_id`: omitting `team_assigned_id` inherits the type default while explicit JSON `null` keeps no team. Conversion uses the conversation ID in the path and `ticket_type_id` in the body; a duplicate conversion raises plain `ApiError` with status `409` whose body retains the existing `ticket`, and the SDK never replays it. `tickets.update` sends only the supplied attributes, preserves explicit `null` descriptions and `false` `skip_notifications`, and passes nested `fields` unchanged. Ticket writes require `write_tickets` (plus `write_conversations` for customer creation and conversion), reject read-only keys with `403`, and are never retried after an uncertain response, read timeout or 5xx. Every call has an `Async` counterpart returning `CompletableFuture`.
 
 ## Assets
 
@@ -875,7 +905,7 @@ From the SDK checkout, with a JDK 11+ and Maven on `PATH`:
 mvn clean verify
 ```
 
-This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 145 operations in both synchronous and `Async` form and 472 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
+This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 148 operations in both synchronous and `Async` form and 478 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
 
 ```sh
 scripts/parity

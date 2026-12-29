@@ -13,6 +13,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -29,6 +30,9 @@ public final class ConsumerCheck {
     AtomicInteger pageOneGets = new AtomicInteger();
     AtomicInteger pageTwoGets = new AtomicInteger();
     AtomicInteger ticketSearches = new AtomicInteger();
+    AtomicInteger ticketCreates = new AtomicInteger();
+    AtomicInteger ticketUpdates = new AtomicInteger();
+    AtomicInteger ticketConversions = new AtomicInteger();
 
     HttpServer server = HttpServer.create(
         new InetSocketAddress("127.0.0.1", 0), 0);
@@ -58,8 +62,20 @@ public final class ConsumerCheck {
         "{\"ticket_types\":[{\"id\":7,\"name\":\"Refund request\"}]}"));
     server.createContext("/ticket_states", exchange -> respond(exchange, 200,
         "{\"ticket_states\":[{\"id\":3,\"category\":\"submitted\"}]}"));
-    server.createContext("/tickets/7", exchange -> respond(exchange, 200,
-        "{\"ticket\":{\"id\":7,\"number\":42}}"));
+    server.createContext("/tickets/7", exchange -> {
+      if ("PATCH".equals(exchange.getRequestMethod())) {
+        String body = new String(
+            exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        if ("{\"title\":\"Updated\"}".equals(body)) {
+          ticketUpdates.incrementAndGet();
+          respond(exchange, 200, "{\"ticket\":{\"id\":7,\"title\":\"Updated\"}}");
+        } else {
+          respond(exchange, 404, "{\"errors\":[\"unexpected ticket update\"]}");
+        }
+      } else {
+        respond(exchange, 200, "{\"ticket\":{\"id\":7,\"number\":42}}");
+      }
+    });
     server.createContext("/tickets/search", exchange -> {
       String body = new String(
           exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
@@ -72,8 +88,31 @@ public final class ConsumerCheck {
         respond(exchange, 404, "{\"errors\":[\"unexpected ticket search\"]}");
       }
     });
-    server.createContext("/tickets", exchange -> respond(exchange, 200,
-        "{\"tickets\":[{\"id\":7}],\"pages\":{}}"));
+    server.createContext("/tickets", exchange -> {
+      if ("POST".equals(exchange.getRequestMethod())) {
+        String body = new String(
+            exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+        if ("{\"title\":\"Internal\"}".equals(body)) {
+          ticketCreates.incrementAndGet();
+          respond(exchange, 201, "{\"ticket\":{\"id\":11}}");
+        } else {
+          respond(exchange, 404, "{\"errors\":[\"unexpected ticket create\"]}");
+        }
+      } else {
+        respond(exchange, 200, "{\"tickets\":[{\"id\":7}],\"pages\":{}}");
+      }
+    });
+    server.createContext("/conversations/42/convert", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("POST".equals(exchange.getRequestMethod())
+          && "{\"ticket_type_id\":9}".equals(body)) {
+        ticketConversions.incrementAndGet();
+        respond(exchange, 201, "{\"ticket\":{\"id\":12}}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected ticket conversion\"]}");
+      }
+    });
     server.start();
     try {
       String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
@@ -140,9 +179,41 @@ public final class ConsumerCheck {
             "tickets.searchAsync returned " + searchedTicketsAsync.records());
         check(ticketSearches.get() == 2,
             "expected two POST /tickets/search requests, got " + ticketSearches.get());
+        JsonNode createdTicket = client.tickets().create(Map.of("title", "Internal"));
+        check(createdTicket.get("id").asInt() == 11,
+            "tickets.create returned " + createdTicket);
+        JsonNode createdTicketAsync = client.tickets()
+            .createAsync(Map.of("title", "Internal")).get(5, TimeUnit.SECONDS);
+        check(createdTicketAsync.get("id").asInt() == 11,
+            "tickets.createAsync returned " + createdTicketAsync);
+        check(ticketCreates.get() == 2,
+            "expected two POST /tickets requests, got " + ticketCreates.get());
+        JsonNode convertedTicket = client.conversations()
+            .convertToTicket(42, Map.of("ticket_type_id", 9));
+        check(convertedTicket.get("id").asInt() == 12,
+            "conversations.convertToTicket returned " + convertedTicket);
+        JsonNode convertedTicketAsync = client.conversations()
+            .convertToTicketAsync(42, Map.of("ticket_type_id", 9))
+            .get(5, TimeUnit.SECONDS);
+        check(convertedTicketAsync.get("id").asInt() == 12,
+            "conversations.convertToTicketAsync returned " + convertedTicketAsync);
+        check(ticketConversions.get() == 2,
+            "expected two POST /conversations/42/convert requests, got "
+                + ticketConversions.get());
+        JsonNode updatedTicket = client.tickets().update(7, Map.of("title", "Updated"));
+        check(updatedTicket.get("id").asInt() == 7
+                && "Updated".equals(updatedTicket.path("title").asText()),
+            "tickets.update returned " + updatedTicket);
+        JsonNode updatedTicketAsync = client.tickets()
+            .updateAsync(7, Map.of("title", "Updated")).get(5, TimeUnit.SECONDS);
+        check(updatedTicketAsync.get("id").asInt() == 7
+                && "Updated".equals(updatedTicketAsync.path("title").asText()),
+            "tickets.updateAsync returned " + updatedTicketAsync);
+        check(ticketUpdates.get() == 2,
+            "expected two PATCH /tickets/7 requests, got " + ticketUpdates.get());
       }
-      System.out.println("CONSUMER CHECK OK: id=123 sync/async, ticket reads and search sync/async, "
-          + "lazy page two fetched once, java=" + System.getProperty("java.version"));
+      System.out.println("CONSUMER CHECK OK: id=123 sync/async, ticket reads, search and writes "
+          + "sync/async, lazy page two fetched once, java=" + System.getProperty("java.version"));
     } finally {
       server.stop(0);
     }

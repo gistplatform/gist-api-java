@@ -6,7 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
-/** Tickets resource: paginated ticket list, ticket search and ticket lookup. */
+/** Tickets resource: paginated ticket list, ticket search, lookup, creation and updates. */
 public final class Tickets extends Resource {
   Tickets(Transport transport) {
     super(transport);
@@ -67,6 +67,23 @@ public final class Tickets extends Resource {
 
   public CompletableFuture<JsonNode> findAsync(Object id) {
     return asyncCall(() -> httpGetAsync(path("tickets", requireId(id)), "ticket"));
+  }
+
+  public JsonNode create(Map<String, ?> attrs) {
+    return httpPost("/tickets", attributes(attrs), "ticket");
+  }
+
+  public CompletableFuture<JsonNode> createAsync(Map<String, ?> attrs) {
+    return asyncCall(() -> httpPostAsync("/tickets", attributes(attrs), "ticket"));
+  }
+
+  public JsonNode update(Object id, Map<String, ?> attrs) {
+    return httpPatch(path("tickets", requireId(id)), attributes(attrs), "ticket");
+  }
+
+  public CompletableFuture<JsonNode> updateAsync(Object id, Map<String, ?> attrs) {
+    return asyncCall(() -> httpPatchAsync(
+        path("tickets", requireId(id)), attributes(attrs), "ticket"));
   }
 
   private static Map<String, Object> searchBody(Object filterQuery) {
