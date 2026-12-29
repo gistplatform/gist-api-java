@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
@@ -92,7 +93,7 @@ public final class ConsumerCheck {
       if ("POST".equals(exchange.getRequestMethod())) {
         String body = new String(
             exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-        if ("{\"title\":\"Internal\"}".equals(body)) {
+        if ("{\"ticket_type_id\":10,\"title\":\"Internal\",\"contact\":{\"id\":42}}".equals(body)) {
           ticketCreates.incrementAndGet();
           respond(exchange, 201, "{\"ticket\":{\"id\":11}}");
         } else {
@@ -179,11 +180,15 @@ public final class ConsumerCheck {
             "tickets.searchAsync returned " + searchedTicketsAsync.records());
         check(ticketSearches.get() == 2,
             "expected two POST /tickets/search requests, got " + ticketSearches.get());
-        JsonNode createdTicket = client.tickets().create(Map.of("title", "Internal"));
+        Map<String, Object> internal = new LinkedHashMap<>();
+        internal.put("ticket_type_id", 10);
+        internal.put("title", "Internal");
+        internal.put("contact", Map.of("id", 42));
+        JsonNode createdTicket = client.tickets().create(internal);
         check(createdTicket.get("id").asInt() == 11,
             "tickets.create returned " + createdTicket);
         JsonNode createdTicketAsync = client.tickets()
-            .createAsync(Map.of("title", "Internal")).get(5, TimeUnit.SECONDS);
+            .createAsync(internal).get(5, TimeUnit.SECONDS);
         check(createdTicketAsync.get("id").asInt() == 11,
             "tickets.createAsync returned " + createdTicketAsync);
         check(ticketCreates.get() == 2,
