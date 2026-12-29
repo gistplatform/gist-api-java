@@ -140,6 +140,82 @@ public final class Tickets extends Resource {
         "ticket"));
   }
 
+  public JsonNode link(Object ticketId, Map<String, ?> attrs) {
+    return httpPost(
+        path("tickets", requireId(ticketId, "ticket_id"), "link"),
+        attributes(attrs),
+        "ticket");
+  }
+
+  public CompletableFuture<JsonNode> linkAsync(Object ticketId, Map<String, ?> attrs) {
+    return asyncCall(() -> httpPostAsync(
+        path("tickets", requireId(ticketId, "ticket_id"), "link"),
+        attributes(attrs),
+        "ticket"));
+  }
+
+  public JsonNode unlink(Object ticketId, Map<String, ?> attrs) {
+    return httpDelete(
+        path("tickets", requireId(ticketId, "ticket_id"), "link"),
+        null,
+        attributes(attrs),
+        "ticket");
+  }
+
+  public CompletableFuture<JsonNode> unlinkAsync(Object ticketId, Map<String, ?> attrs) {
+    return asyncCall(() -> httpDeleteAsync(
+        path("tickets", requireId(ticketId, "ticket_id"), "link"),
+        null,
+        attributes(attrs),
+        "ticket"));
+  }
+
+  public JsonNode share(Object ticketId) {
+    return share(ticketId, null);
+  }
+
+  public JsonNode share(Object ticketId, Map<String, ?> attrs) {
+    return httpPost(
+        path("tickets", requireId(ticketId, "ticket_id"), "share"),
+        attributes(attrs),
+        "ticket");
+  }
+
+  public CompletableFuture<JsonNode> shareAsync(Object ticketId) {
+    return shareAsync(ticketId, null);
+  }
+
+  public CompletableFuture<JsonNode> shareAsync(Object ticketId, Map<String, ?> attrs) {
+    return asyncCall(() -> httpPostAsync(
+        path("tickets", requireId(ticketId, "ticket_id"), "share"),
+        attributes(attrs),
+        "ticket"));
+  }
+
+  public JsonNode delete(Object id) {
+    return delete(id, null);
+  }
+
+  public JsonNode delete(Object id, Map<String, ?> attrs) {
+    Object checked = requireId(id);
+    Map<String, Object> body = attributes(attrs);
+    return httpDelete(
+        path("tickets", checked), null, body.isEmpty() ? null : body, "ticket");
+  }
+
+  public CompletableFuture<JsonNode> deleteAsync(Object id) {
+    return deleteAsync(id, null);
+  }
+
+  public CompletableFuture<JsonNode> deleteAsync(Object id, Map<String, ?> attrs) {
+    return asyncCall(() -> {
+      Object checked = requireId(id);
+      Map<String, Object> body = attributes(attrs);
+      return httpDeleteAsync(
+          path("tickets", checked), null, body.isEmpty() ? null : body, "ticket");
+    });
+  }
+
   private static String messagesPath(Object ticketId) {
     return path("tickets", requireId(ticketId, "ticket_id"), "messages");
   }

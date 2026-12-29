@@ -1,6 +1,6 @@
 # gist-api-java
 
-A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents, article redirects, ticket types, ticket states, tickets, ticket writes and private ticket activity, news, file uploads and ecommerce.
+A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents, article redirects, ticket types, ticket states, tickets, ticket writes, private ticket activity and ticket linking, sharing and deletion, news, file uploads and ecommerce.
 
 Resource methods return Jackson `JsonNode` values: the API's JSON with its outer wrapper removed where the resource method identifies one. List methods return a `Page` (see [Pagination](#pagination)). Every synchronous operation has a `CompletableFuture` counterpart with an `Async` suffix. Attributes and filters are passed as `Map<String, ?>` with literal API field names; caller input is never mutated.
 
@@ -137,7 +137,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `tags` | Yes |
 | `teams`, `teammates` | Yes |
 | `ticketTypes`, `ticketStates`, `tickets.list`, `tickets.find`, `tickets.search`, `tickets.messages` | Yes with `read_tickets` scope |
-| `tickets.create`, `tickets.update`, `tickets.addNote`, `tickets.assign`, `tickets.changeStatus`, `conversations.convertToTicket` | Yes with `write_tickets`; customer creation and conversion also need `write_conversations` |
+| `tickets.create`, `tickets.update`, `tickets.addNote`, `tickets.assign`, `tickets.changeStatus`, `tickets.link`, `tickets.unlink`, `tickets.share`, `tickets.delete`, `conversations.convertToTicket` | Yes with `write_tickets`; customer creation and conversion also need `write_conversations` |
 | `client.tokenInfo` | Yes, with any valid token |
 | Subscription types, segments, forms, campaigns, companies, company properties, notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news and ecommerce | No: API key only |
 
@@ -635,6 +635,14 @@ clearAssignee.put("assignee_id", null); // explicit null clears teammate and tea
 JsonNode clearedTicket = client.tickets().assign(7, clearAssignee);
 JsonNode snoozedTicket = client.tickets().changeStatus(7, Map.of(
     "state", "snoozed", "snooze_until", java.time.Instant.now().plusSeconds(3600).getEpochSecond(), "email", "ada@example.com"));
+
+// Link, unlink, share and delete internal tickets
+JsonNode linkedTicket = client.tickets().link(7, Map.of(
+    "conversation_id", 42, "from", Map.of("type", "bot")));
+JsonNode unlinkedTicket = client.tickets().unlink(8, Map.of(
+    "conversation_id", 42, "teammate_id", 5));
+JsonNode sharedTicket = client.tickets().share(9); // ticket 9 is a distinct, pre-linked shareable ticket
+JsonNode deletedTicket = client.tickets().delete(10, Map.of("from", Map.of("type", "bot")));
 ```
 
 `ticketTypes.list` and `ticketStates.list` return a `Page` for one response with empty metadata and no next page; `ticketStates.list` includes archived states. `archived` is sent literally, so only `archived: true` selects archived ticket types; an archived type returns `404` on `find(7)` unless `archived: true` is passed. `tickets.list` reads `tickets` records and `pages` metadata; an empty `{"tickets":{}}` result is an empty `Page`, and invalid paging or filters are server errors (`BadRequestError`). `nextPage()`/`nextPageAsync()` and `autoPagingIterable()` follow the server's `next` link preserving filters, sort and the opaque `starting_after` cursor, including the ascending `updated_at` `.bound` suffix. `tickets.find` unwraps the `ticket` envelope and preserves unknown fields; unavailable ticket workspaces or missing tickets raise `NotFoundError`. Ticket reads allow OAuth tokens with the `read_tickets` scope as well as API keys. Every call has an `Async` counterpart returning `CompletableFuture`.
@@ -644,6 +652,8 @@ JsonNode snoozedTicket = client.tickets().changeStatus(7, Map.of(
 `tickets.create` sends `POST /tickets`, `conversations.convertToTicket(conversationId, attrs)` sends `POST /conversations/{conversation_id}/convert` and `tickets.update(id, attrs)` sends `PATCH /tickets/{id}`; each unwraps the `ticket` envelope and preserves unknown fields. Customer creation takes `ticket_type_id`, `title`, exactly one of `contact.id`/`user_id`/`email`, a `message` with `body` and `from`, plus actor fields (`teammate_id`, `email` or `from`). Internal creation takes `conversation_id`, `team_assigned_id` and `teammate_assigned_id`: omitting `team_assigned_id` inherits the type default while explicit JSON `null` keeps no team. Conversion uses the conversation ID in the path and `ticket_type_id` in the body; a duplicate conversion raises plain `ApiError` with status `409` whose body retains the existing `ticket`, and the SDK never replays it. `tickets.update` sends only the supplied attributes, preserves explicit `null` descriptions and `false` `skip_notifications`, and passes nested `fields` unchanged. Ticket writes require `write_tickets` (plus `write_conversations` for customer creation and conversion), reject read-only keys with `403`, and are never retried after an uncertain response, read timeout or 5xx. Every call has an `Async` counterpart returning `CompletableFuture`.
 
 `tickets.messages(ticketId, filters)` sends `GET /tickets/{ticket_id}/messages` and returns a `Page` of private notes with `pages` metadata (`messages` records, `next` cursor, `starting_after`) and cursor following through `nextPage()`, `nextPageAsync()` or `autoPagingIterable()`; an empty result returns `{"messages":[],"pages":{}}`. `tickets.addNote(ticketId, attrs)` sends `POST /tickets/{ticket_id}/messages` and unwraps the `message` envelope while preserving the actor, body and `message_type`; a non-note `message_type` such as `reply` surfaces `UnprocessableEntityError` with code `internal_ticket_notes_only`. `tickets.assign(ticketId, attrs)` patches `/tickets/{ticket_id}/assign` and `tickets.changeStatus(ticketId, attrs)` patches `/tickets/{ticket_id}/status`, each unwrapping `ticket`: `assignee_type: "team"` assigns a team, an explicit JSON `assignee_id: null` clears both assignments, and `changeStatus` preserves `snooze_until` when snoozing. These routes act on internal tickets only; customer tickets surface `UnprocessableEntityError` with code `use_conversation` and never trigger a conversation request. `tickets.messages` requires `read_tickets` or a read-only API key; `addNote`, `assign` and `changeStatus` require `write_tickets` (full API key or OAuth), reject read-only keys with `403`, and are never retried after an uncertain response, read timeout or 5xx (429 retries still apply). The SDK only validates `ticket_id` locally before I/O and passes attributes through literally. Every call has an `Async` counterpart returning `CompletableFuture`.
+
+`tickets.link(ticketId, attrs)` sends `POST /tickets/{ticket_id}/link` with `conversation_id` and optional actor fields in the JSON body, and `tickets.unlink(ticketId, attrs)` sends `DELETE /tickets/{ticket_id}/link` with `conversation_id` and optional actor fields in the JSON body, never in the query string. Both unwrap the `ticket` envelope: `link` returns the ticket with `linked_conversation_id` set and `unlink` returns it cleared. `tickets.share(ticketId)` and `tickets.share(ticketId, attrs)` send `POST /tickets/{ticket_id}/share`, sending an empty JSON object `{}` when attributes are omitted, and return the ticket with `shared: true`; sharing requires a paid plan and a linked, shareable ticket. `tickets.delete(id)` sends `DELETE /tickets/{id}` with no body or `Content-Type`; `tickets.delete(id, attrs)` sends the optional actor as a JSON body. All four act on internal tickets, unwrap the `ticket` envelope (including the deleted record returned by `delete` with HTTP 200), preserve optional actor shapes (`teammate_id`, `email`, or `from` with bot or teammate type) literally, and surface server refusals such as `other_contact`, `shared`, `already_shared` and `use_conversation` as typed errors. They require `write_tickets` (full API key or OAuth), reject read-only keys with `403`, validate the ticket ID locally before I/O, and are never retried after an uncertain response, read timeout or 5xx (429 retries still apply). Every call has an `Async` counterpart returning `CompletableFuture`.
 
 ## Assets
 
@@ -921,7 +931,7 @@ From the SDK checkout, with a JDK 11+ and Maven on `PATH`:
 mvn clean verify
 ```
 
-This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 152 operations in both synchronous and `Async` form and 486 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
+This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 156 operations in both synchronous and `Async` form and 494 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
 
 ```sh
 scripts/parity

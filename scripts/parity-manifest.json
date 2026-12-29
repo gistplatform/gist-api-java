@@ -1,5 +1,5 @@
 {
-  "contract_sha256": "ac437cb9ade6da115ac9151b5ba418d304b08c5194cdc36ad9509cd037df8051",
+  "contract_sha256": "8220d121d34039af683ae456ce3b60e1a7abd24a7c713d93907007758f19b6c2",
   "operations": [
     "client.token_info",
     "contacts.list",
@@ -152,7 +152,11 @@
     "tickets.messages",
     "tickets.add_note",
     "tickets.assign",
-    "tickets.change_status"
+    "tickets.change_status",
+    "tickets.link",
+    "tickets.unlink",
+    "tickets.share",
+    "tickets.delete"
   ],
   "cases": [
     "CORE-001",
@@ -640,7 +644,15 @@
     "RES-351",
     "RES-352",
     "RES-353",
-    "RES-354"
+    "RES-354",
+    "RES-355",
+    "RES-356",
+    "RES-357",
+    "RES-358",
+    "RES-359",
+    "RES-360",
+    "RES-361",
+    "RES-362"
   ],
   "operation_tests": {
     "client.token_info": [
@@ -1098,6 +1110,18 @@
     ],
     "tickets.change_status": [
       "TicketsInternalTest::changeStatusClosesTicketAndUnwrapsTicketEnvelope"
+    ],
+    "tickets.link": [
+      "TicketsLinkingTest::linkPostsConversationAndActorAndUnwrapsTicketEnvelope"
+    ],
+    "tickets.unlink": [
+      "TicketsLinkingTest::unlinkSendsConversationAndActorInDeleteJsonBodyAndUnwrapsTicketEnvelope"
+    ],
+    "tickets.share": [
+      "TicketsLinkingTest::shareSharesTicketWithOptionalActorAndUnwrapsTicketEnvelope"
+    ],
+    "tickets.delete": [
+      "TicketsLinkingTest::deleteSendsNoBodyAndReturnsDeletedTicket"
     ]
   }
 }

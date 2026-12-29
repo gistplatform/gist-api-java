@@ -97,6 +97,10 @@ class ParityCheckerTest {
     assertOperation(discovery, "tickets.assign", "com.getgist.api.Tickets", "assign", 1);
     assertOperation(
         discovery, "tickets.change_status", "com.getgist.api.Tickets", "changeStatus", 1);
+    assertOperation(discovery, "tickets.link", "com.getgist.api.Tickets", "link", 1);
+    assertOperation(discovery, "tickets.unlink", "com.getgist.api.Tickets", "unlink", 1);
+    assertOperation(discovery, "tickets.share", "com.getgist.api.Tickets", "share", 2);
+    assertOperation(discovery, "tickets.delete", "com.getgist.api.Tickets", "delete", 2);
     assertOperation(
         discovery, "conversations.convert_to_ticket", "com.getgist.api.Conversations",
         "convertToTicket", 1);
@@ -126,7 +130,7 @@ class ParityCheckerTest {
     String report = result.render();
     assertTrue(report.contains("PARITY OK"), report);
     assertTrue(
-        report.contains("SUMMARY: operations=152/152 sync, 152/152 async; cases=486/486"),
+        report.contains("SUMMARY: operations=156/156 sync, 156/156 async; cases=494/494"),
         report);
     assertTrue(report.contains("contacts.list | class=com.getgist.api.Contacts"), report);
     assertTrue(report.contains("CORE-001 | tests=case_CORE_001()"), report);
@@ -202,7 +206,9 @@ class ParityCheckerTest {
   @Test
   void explicitCaseInventoryRejectsMissingNewSliceAndArbitraryReplacement() throws Exception {
     for (String missingCase :
-        new String[] {"RES-320", "RES-328", "RES-338", "RES-340", "RES-346", "RES-354"}) {
+        new String[] {
+          "RES-320", "RES-328", "RES-338", "RES-340", "RES-346", "RES-354", "RES-362"
+        }) {
       ObjectNode manifest = loadManifestNode();
       ArrayNode cases = (ArrayNode) manifest.get("cases");
       for (int i = cases.size() - 1; i >= 0; i--) {
@@ -231,7 +237,7 @@ class ParityCheckerTest {
     ArrayNode replacedCases = (ArrayNode) replaced.get("cases");
     for (int i = replacedCases.size() - 1; i >= 0; i--) {
       if ("RES-320".equals(replacedCases.get(i).asText())) {
-        replacedCases.set(i, "RES-355");
+        replacedCases.set(i, "RES-363");
       }
     }
     Path replacedManifest = tempDir.resolve("replaced-slice-manifest.json");
@@ -247,7 +253,7 @@ class ParityCheckerTest {
             null);
     assertFalse(replacedResult.ok, replacedResult.render());
     assertTrue(replacedResult.render().contains("RES-320"), replacedResult.render());
-    assertTrue(replacedResult.render().contains("unexpected cases: RES-355"), replacedResult.render());
+    assertTrue(replacedResult.render().contains("unexpected cases: RES-363"), replacedResult.render());
   }
 
   @Test
@@ -667,6 +673,68 @@ class ParityCheckerTest {
     assertTrue(
         mismatchedActivityReport.contains("overload parity mismatch"),
         mismatchedActivityReport);
+
+    String syncOnlyTicketsLinking =
+        "package com.getgist.api; public class Tickets {"
+            + " public Object link(Object ticketId, java.util.Map<String, ?> attrs) {"
+            + " return null; }"
+            + " public Object unlink(Object ticketId, java.util.Map<String, ?> attrs) {"
+            + " return null; }"
+            + " public Object share(Object ticketId) { return null; }"
+            + " public Object share(Object ticketId, java.util.Map<String, ?> attrs) {"
+            + " return null; }"
+            + " public Object delete(Object id) { return null; }"
+            + " public Object delete(Object id, java.util.Map<String, ?> attrs) {"
+            + " return null; } }";
+    Path ticketsLinkingClasses =
+        compileFixture(
+            tempDir.resolve("missing-tickets-linking-async"),
+            mapOf("GistClient", ticketsClient, "Tickets", syncOnlyTicketsLinking));
+    ParityChecker.DiscoveryResult missingTicketLinkingAsync =
+        ParityChecker.discoverOperations(
+            ticketsLinkingClasses,
+            List.of("tickets.link", "tickets.unlink", "tickets.share", "tickets.delete"));
+    String missingLinkingReport = missingTicketLinkingAsync.render();
+    assertTrue(missingLinkingReport.contains("tickets.link"), missingLinkingReport);
+    assertTrue(missingLinkingReport.contains("linkAsync"), missingLinkingReport);
+    assertTrue(missingLinkingReport.contains("tickets.unlink"), missingLinkingReport);
+    assertTrue(missingLinkingReport.contains("unlinkAsync"), missingLinkingReport);
+    assertTrue(missingLinkingReport.contains("tickets.share"), missingLinkingReport);
+    assertTrue(missingLinkingReport.contains("shareAsync"), missingLinkingReport);
+    assertTrue(missingLinkingReport.contains("tickets.delete"), missingLinkingReport);
+    assertTrue(missingLinkingReport.contains("deleteAsync"), missingLinkingReport);
+
+    String mismatchedTicketsLinking =
+        "package com.getgist.api; public class Tickets {"
+            + " public Object link(Object ticketId, java.util.Map<String, ?> attrs) {"
+            + " return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> linkAsync("
+            + "Object ticketId) { return null; }"
+            + " public Object unlink(Object ticketId, java.util.Map<String, ?> attrs) {"
+            + " return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> unlinkAsync("
+            + "Object ticketId) { return null; }"
+            + " public Object share(Object ticketId) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> shareAsync("
+            + "Object ticketId, java.util.Map<String, ?> attrs) { return null; }"
+            + " public Object delete(Object id) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> deleteAsync() {"
+            + " return null; } }";
+    Path ticketsLinkingMismatchClasses =
+        compileFixture(
+            tempDir.resolve("mismatched-tickets-linking"),
+            mapOf("GistClient", ticketsClient, "Tickets", mismatchedTicketsLinking));
+    ParityChecker.DiscoveryResult mismatchedTicketLinking =
+        ParityChecker.discoverOperations(
+            ticketsLinkingMismatchClasses,
+            List.of("tickets.link", "tickets.unlink", "tickets.share", "tickets.delete"));
+    String mismatchedLinkingReport = mismatchedTicketLinking.render();
+    assertTrue(mismatchedLinkingReport.contains("tickets.link"), mismatchedLinkingReport);
+    assertTrue(mismatchedLinkingReport.contains("tickets.unlink"), mismatchedLinkingReport);
+    assertTrue(mismatchedLinkingReport.contains("tickets.share"), mismatchedLinkingReport);
+    assertTrue(mismatchedLinkingReport.contains("tickets.delete"), mismatchedLinkingReport);
+    assertTrue(
+        mismatchedLinkingReport.contains("overload parity mismatch"), mismatchedLinkingReport);
   }
 
   @Test

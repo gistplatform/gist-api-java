@@ -38,6 +38,10 @@ public final class ConsumerCheck {
     AtomicInteger ticketNotes = new AtomicInteger();
     AtomicInteger ticketAssignments = new AtomicInteger();
     AtomicInteger ticketStatusChanges = new AtomicInteger();
+    AtomicInteger ticketLinks = new AtomicInteger();
+    AtomicInteger ticketUnlinks = new AtomicInteger();
+    AtomicInteger ticketShares = new AtomicInteger();
+    AtomicInteger ticketDeletes = new AtomicInteger();
 
     HttpServer server = HttpServer.create(
         new InetSocketAddress("127.0.0.1", 0), 0);
@@ -174,6 +178,57 @@ public final class ConsumerCheck {
             "{\"ticket\":{\"id\":7,\"state\":\"snoozed\",\"snoozed_until\":1800000000}}");
       } else {
         respond(exchange, 404, "{\"errors\":[\"unexpected ticket status\"]}");
+      }
+    });
+    server.createContext("/tickets/7/link", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("POST".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && "{\"conversation_id\":42,\"from\":{\"type\":\"bot\"}}".equals(body)) {
+        ticketLinks.incrementAndGet();
+        respond(exchange, 200,
+            "{\"ticket\":{\"id\":7,\"linked_conversation_id\":42}}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected ticket link\"]}");
+      }
+    });
+    server.createContext("/tickets/8/link", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("DELETE".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && "{\"conversation_id\":42,\"teammate_id\":5}".equals(body)) {
+        ticketUnlinks.incrementAndGet();
+        respond(exchange, 200,
+            "{\"ticket\":{\"id\":8,\"linked_conversation_id\":null}}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected ticket unlink\"]}");
+      }
+    });
+    server.createContext("/tickets/9/share", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("POST".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && "{}".equals(body)) {
+        ticketShares.incrementAndGet();
+        respond(exchange, 200, "{\"ticket\":{\"id\":9,\"shared\":true}}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected ticket share\"]}");
+      }
+    });
+    server.createContext("/tickets/10", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("DELETE".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && body.isEmpty()
+          && exchange.getRequestHeaders().getFirst("Content-Type") == null) {
+        ticketDeletes.incrementAndGet();
+        respond(exchange, 200, "{\"ticket\":{\"id\":10,\"title\":\"Deleted\"}}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected ticket delete\"]}");
       }
     });
     server.start();
@@ -339,9 +394,57 @@ public final class ConsumerCheck {
         check(ticketStatusChanges.get() == 2,
             "expected two PATCH /tickets/7/status requests, got "
                 + ticketStatusChanges.get());
+        Map<String, Object> linkAttrs = new LinkedHashMap<>();
+        linkAttrs.put("conversation_id", 42);
+        linkAttrs.put("from", Map.of("type", "bot"));
+        JsonNode linked = client.tickets().link(7, linkAttrs);
+        check(linked.get("id").asInt() == 7
+                && linked.get("linked_conversation_id").asInt() == 42,
+            "tickets.link returned " + linked);
+        JsonNode linkedAsync = client.tickets().linkAsync(7, linkAttrs)
+            .get(5, TimeUnit.SECONDS);
+        check(linkedAsync.get("id").asInt() == 7
+                && linkedAsync.get("linked_conversation_id").asInt() == 42,
+            "tickets.linkAsync returned " + linkedAsync);
+        check(ticketLinks.get() == 2,
+            "expected two POST /tickets/7/link requests, got " + ticketLinks.get());
+        Map<String, Object> unlinkAttrs = new LinkedHashMap<>();
+        unlinkAttrs.put("conversation_id", 42);
+        unlinkAttrs.put("teammate_id", 5);
+        JsonNode unlinked = client.tickets().unlink(8, unlinkAttrs);
+        check(unlinked.get("id").asInt() == 8
+                && unlinked.get("linked_conversation_id").isNull(),
+            "tickets.unlink returned " + unlinked);
+        JsonNode unlinkedAsync = client.tickets().unlinkAsync(8, unlinkAttrs)
+            .get(5, TimeUnit.SECONDS);
+        check(unlinkedAsync.get("id").asInt() == 8
+                && unlinkedAsync.get("linked_conversation_id").isNull(),
+            "tickets.unlinkAsync returned " + unlinkedAsync);
+        check(ticketUnlinks.get() == 2,
+            "expected two DELETE /tickets/8/link requests, got " + ticketUnlinks.get());
+        // Ticket 9 is a distinct, pre-linked ticket for sharing after the unlink above.
+        JsonNode shared = client.tickets().share(9);
+        check(shared.get("id").asInt() == 9 && shared.get("shared").asBoolean(),
+            "tickets.share returned " + shared);
+        JsonNode sharedAsync = client.tickets().shareAsync(9).get(5, TimeUnit.SECONDS);
+        check(sharedAsync.get("id").asInt() == 9 && sharedAsync.get("shared").asBoolean(),
+            "tickets.shareAsync returned " + sharedAsync);
+        check(ticketShares.get() == 2,
+            "expected two POST /tickets/9/share requests, got " + ticketShares.get());
+        JsonNode deleted = client.tickets().delete(10);
+        check(deleted.get("id").asInt() == 10
+                && "Deleted".equals(deleted.path("title").asText()),
+            "tickets.delete returned " + deleted);
+        JsonNode deletedAsync = client.tickets().deleteAsync(10)
+            .get(5, TimeUnit.SECONDS);
+        check(deletedAsync.get("id").asInt() == 10
+                && "Deleted".equals(deletedAsync.path("title").asText()),
+            "tickets.deleteAsync returned " + deletedAsync);
+        check(ticketDeletes.get() == 2,
+            "expected two DELETE /tickets/10 requests, got " + ticketDeletes.get());
       }
-      System.out.println("CONSUMER CHECK OK: id=123 sync/async, ticket reads, search, writes "
-          + "and activity sync/async, lazy page two fetched once, java="
+      System.out.println("CONSUMER CHECK OK: id=123 sync/async, ticket reads, search, writes, "
+          + "activity, linking and deletion sync/async, lazy page two fetched once, java="
           + System.getProperty("java.version"));
     } finally {
       server.stop(0);
