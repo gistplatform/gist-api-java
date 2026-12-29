@@ -12,14 +12,17 @@ import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlMatching;
+import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -34,6 +37,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.function.Executable;
 
 /** Conversations resource through the public GistClient: inventory, sync/async, markers and validation. */
 @ExtendWith(ExecutedCaseTracker.class)
@@ -65,6 +69,27 @@ class ConversationsTest {
 
   private static GistClient client() {
     return client(0, new TestSupport.RecordingPause());
+  }
+
+  private static GistClient clientWithToken(
+      String token, int maxRetries, TestSupport.RecordingPause pause) {
+    return GistClient.builder()
+        .accessToken(token)
+        .baseUrl(server.baseUrl())
+        .openTimeout(Duration.ofSeconds(2))
+        .readTimeout(Duration.ofSeconds(2))
+        .maxRetries(maxRetries)
+        .hooks(TestSupport.hooks(pause))
+        .build();
+  }
+
+  private static Throwable callFailure(
+      boolean async, Executable syncCall, Supplier<? extends CompletableFuture<?>> asyncCall)
+      throws Exception {
+    if (!async) {
+      return assertThrows(Error.class, syncCall);
+    }
+    return asyncFailure(asyncCall.get());
   }
 
   private static Page awaitPage(CompletableFuture<Page> future) throws Exception {
@@ -1135,6 +1160,225 @@ class ConversationsTest {
       }
       server.verify(1, getRequestedFor(urlEqualTo("/conversations")));
       server.verify(1, getRequestedFor(urlEqualTo("/conversations/5/messages")));
+    }
+  }
+
+  @Test
+  @Tag("RES-343")
+  void convertToTicketPostsConversionAttributesAndUnwraps201TicketEnvelope() throws Exception {
+    String ticket = "{\"id\":7,\"number\":42,\"kind\":\"customer\",\"title\":\"Charged twice\","
+        + "\"conversation_id\":42,\"team_assigned_id\":null,\"teammate_assigned_id\":null,"
+        + "\"future_field\":\"preserved\"}";
+    String payload = "{\"ticket_type_id\":9,\"title\":\"Charged twice\","
+        + "\"skip_notifications\":false,\"teammate_id\":5}";
+    server.stubFor(post(urlEqualTo("/conversations/42/convert"))
+        .withRequestBody(equalTo(payload))
+        .willReturn(aResponse().withStatus(201).withBody("{\"ticket\":" + ticket + "}")));
+    Map<String, Object> attrs = TestSupport.map(
+        "ticket_type_id", 9, "title", "Charged twice",
+        "skip_notifications", false, "teammate_id", 5);
+    try (GistClient client = client()) {
+      for (boolean async : new boolean[] {false, true}) {
+        JsonNode result = async
+            ? await(client.conversations().convertToTicketAsync(42, attrs))
+            : client.conversations().convertToTicket(42, attrs);
+        assertJson(ticket, result);
+      }
+    }
+    assertEquals(4, attrs.size());
+    assertTrue(attrs.containsKey("skip_notifications"));
+    assertEquals(false, attrs.get("skip_notifications"));
+    server.verify(2, postRequestedFor(urlEqualTo("/conversations/42/convert"))
+        .withRequestBody(equalTo(payload))
+        .withHeader("Authorization", equalTo("Bearer tok"))
+        .withHeader("Content-Type", equalTo("application/json")));
+  }
+
+  @Test
+  @Tag("RES-344")
+  void convertToTicketKeepsExistingTicketInDuplicate409ErrorBody() throws Exception {
+    String ticket = "{\"id\":7,\"number\":42,\"kind\":\"customer\",\"title\":\"Charged twice\","
+        + "\"conversation_id\":42,\"team_assigned_id\":null,\"teammate_assigned_id\":null}";
+    String payload = "{\"ticket_type_id\":9}";
+    String conflictBody = "{\"ticket\":" + ticket + "}";
+    Map<String, Object> attrs = TestSupport.map("ticket_type_id", 9);
+    for (boolean async : new boolean[] {false, true}) {
+      server.resetAll();
+      String scenario = "duplicate-conversion-" + (async ? "async" : "sync");
+      server.stubFor(post(urlEqualTo("/conversations/42/convert"))
+          .inScenario(scenario)
+          .whenScenarioStateIs(STARTED)
+          .withRequestBody(equalTo(payload))
+          .willSetStateTo("duplicate")
+          .willReturn(aResponse().withStatus(201)
+              .withBody("{\"ticket\":" + ticket + "}")));
+      server.stubFor(post(urlEqualTo("/conversations/42/convert"))
+          .inScenario(scenario)
+          .whenScenarioStateIs("duplicate")
+          .withRequestBody(equalTo(payload))
+          .willReturn(aResponse().withStatus(409).withBody(conflictBody)));
+      try (GistClient client = client()) {
+        JsonNode first = async
+            ? await(client.conversations().convertToTicketAsync(42, attrs))
+            : client.conversations().convertToTicket(42, attrs);
+        assertJson(ticket, first);
+        Throwable failure = callFailure(
+            async,
+            () -> client.conversations().convertToTicket(42, attrs),
+            () -> client.conversations().convertToTicketAsync(42, attrs));
+        assertEquals(ApiError.class, failure.getClass());
+        ApiError error = assertInstanceOf(ApiError.class, failure);
+        assertEquals(Integer.valueOf(409), error.getStatus());
+        assertEquals("HTTP 409", error.getMessage());
+        assertEquals(conflictBody, error.getBody());
+        assertJson(conflictBody, Json.parse(error.getBody()));
+        assertTrue(error.getErrors().isEmpty());
+      }
+      server.verify(2, postRequestedFor(urlEqualTo("/conversations/42/convert"))
+          .withRequestBody(equalTo(payload))
+          .withHeader("Authorization", equalTo("Bearer tok"))
+          .withHeader("Content-Type", equalTo("application/json")));
+    }
+  }
+
+  @Test
+  void convertToTicketRejectsInvalidConversationIdsBeforeIo() throws Exception {
+    Map<String, Object> attrs = TestSupport.map("ticket_type_id", 9);
+    try (GistClient client = client()) {
+      for (boolean async : new boolean[] {false, true}) {
+        for (Object invalid : new Object[] {null, "", " "}) {
+          assertInvalidId(async,
+              () -> async ? (Object) client.conversations().convertToTicketAsync(invalid, attrs)
+                  : client.conversations().convertToTicket(invalid, attrs),
+              "conversation_id is required");
+        }
+        for (String invalid : new String[] {".", ".."}) {
+          assertInvalidId(async,
+              () -> async ? (Object) client.conversations().convertToTicketAsync(invalid, attrs)
+                  : client.conversations().convertToTicket(invalid, attrs),
+              "conversation_id is invalid");
+        }
+      }
+    }
+    assertNoRequests();
+  }
+
+  @Test
+  void convertToTicketEncodesConversationIdPathSegment() throws Exception {
+    String ticket = "{\"id\":7,\"conversation_id\":\"a/b.c\"}";
+    server.stubFor(post(urlEqualTo("/conversations/a%2Fb%2Ec/convert"))
+        .withRequestBody(equalTo("{\"ticket_type_id\":9}"))
+        .willReturn(aResponse().withStatus(201).withBody("{\"ticket\":" + ticket + "}")));
+    Map<String, Object> attrs = TestSupport.map("ticket_type_id", 9);
+    try (GistClient client = client()) {
+      for (boolean async : new boolean[] {false, true}) {
+        JsonNode result = async
+            ? await(client.conversations().convertToTicketAsync("a/b.c", attrs))
+            : client.conversations().convertToTicket("a/b.c", attrs);
+        assertJson(ticket, result);
+      }
+    }
+    server.verify(2, postRequestedFor(urlEqualTo("/conversations/a%2Fb%2Ec/convert"))
+        .withRequestBody(equalTo("{\"ticket_type_id\":9}"))
+        .withHeader("Content-Type", equalTo("application/json")));
+  }
+
+  @Test
+  void convertToTicketMapsValidationScopeDenialAndNoRetry() throws Exception {
+    String validationBody = "{\"errors\":[{\"code\":\"not_valid\",\"field\":\"contact\","
+        + "\"value\":null,\"message\":\"Contact is not accepted on conversion.\"}]}";
+    String forbiddenBody = "{\"errors\":[{\"code\":\"action_forbidden\","
+        + "\"message\":\"Forbidden\"}]}";
+    String unavailableBody = "{\"status\":\"error\",\"errors\":\"Unavailable\"}";
+    String validationPayload = "{\"ticket_type_id\":9,\"contact\":{\"id\":42}}";
+    String deniedPayload = "{\"ticket_type_id\":9,\"title\":\"Denied\"}";
+    String unavailablePayload = "{\"ticket_type_id\":9,\"title\":\"Unavailable\"}";
+    String path = "/conversations/42/convert";
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(validationPayload))
+        .willReturn(aResponse().withStatus(422).withBody(validationBody)));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(deniedPayload))
+        .withHeader("Authorization", equalTo("Bearer sk-gist-read-only"))
+        .willReturn(aResponse().withStatus(403).withBody(forbiddenBody)));
+    server.stubFor(post(urlEqualTo(path))
+        .withRequestBody(equalTo(unavailablePayload))
+        .willReturn(aResponse().withStatus(503).withBody(unavailableBody)));
+    for (boolean async : new boolean[] {false, true}) {
+      TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+      try (GistClient client = clientWithToken("sk-gist-read-only", 2, pause)) {
+        Throwable validation = callFailure(
+            async,
+            () -> client.conversations().convertToTicket(
+                42, TestSupport.map("ticket_type_id", 9,
+                    "contact", TestSupport.map("id", 42))),
+            () -> client.conversations().convertToTicketAsync(
+                42, TestSupport.map("ticket_type_id", 9,
+                    "contact", TestSupport.map("id", 42))));
+        UnprocessableEntityError validationError =
+            assertInstanceOf(UnprocessableEntityError.class, validation);
+        assertEquals(Integer.valueOf(422), validationError.getStatus());
+        assertEquals("not_valid", validationError.getCode());
+        assertEquals(
+            "Contact is not accepted on conversion.", validationError.getMessage());
+        assertEquals(1, validationError.getErrors().size());
+        assertEquals(
+            "contact", validationError.getErrors().get(0).get("field").asText());
+        assertEquals(validationBody, validationError.getBody());
+
+        Throwable denied = callFailure(
+            async,
+            () -> client.conversations().convertToTicket(
+                42, TestSupport.map("ticket_type_id", 9, "title", "Denied")),
+            () -> client.conversations().convertToTicketAsync(
+                42, TestSupport.map("ticket_type_id", 9, "title", "Denied")));
+        PermissionError deniedError = assertInstanceOf(PermissionError.class, denied);
+        assertEquals(Integer.valueOf(403), deniedError.getStatus());
+        assertEquals("action_forbidden", deniedError.getCode());
+        assertEquals("Forbidden", deniedError.getMessage());
+
+        Throwable unavailable = callFailure(
+            async,
+            () -> client.conversations().convertToTicket(
+                42, TestSupport.map("ticket_type_id", 9, "title", "Unavailable")),
+            () -> client.conversations().convertToTicketAsync(
+                42, TestSupport.map("ticket_type_id", 9, "title", "Unavailable")));
+        ServerError unavailableError = assertInstanceOf(ServerError.class, unavailable);
+        assertEquals(Integer.valueOf(503), unavailableError.getStatus());
+        assertEquals("Unavailable", unavailableError.getMessage());
+        assertTrue(pause.delays.isEmpty());
+      }
+    }
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(validationPayload)));
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(deniedPayload))
+        .withHeader("Authorization", equalTo("Bearer sk-gist-read-only")));
+    server.verify(2, postRequestedFor(urlEqualTo(path))
+        .withRequestBody(equalTo(unavailablePayload)));
+  }
+
+  @Test
+  void lostConvertToTicketResponseMakesOneAttemptWithRetriesEnabled() throws Exception {
+    for (boolean async : new boolean[] {false, true}) {
+      TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+      try (LocalHttpFixture fixture = LocalHttpFixture.closeWithoutResponse()) {
+        try (GistClient client =
+            TestSupport.clientBuilder(fixture.baseUrl(), 2, pause).build()) {
+          Map<String, Object> attrs = TestSupport.map("ticket_type_id", 9);
+          Throwable failure = callFailure(
+              async,
+              () -> client.conversations().convertToTicket(42, attrs),
+              () -> client.conversations().convertToTicketAsync(42, attrs));
+          ConnectionError error = assertInstanceOf(ConnectionError.class, failure);
+          assertNotNull(error.getCause());
+          assertEquals(1, fixture.connectionCount());
+          assertEquals(1, fixture.requests().size());
+          assertTrue(fixture.requests().get(0).startsWith(
+              "POST /conversations/42/convert "));
+          assertTrue(pause.delays.isEmpty());
+        }
+      }
     }
   }
 }

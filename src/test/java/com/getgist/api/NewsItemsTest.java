@@ -13,14 +13,22 @@ import static com.github.tomakehurst.wiremock.client.WireMock.patchRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlMatching;
+import static com.github.tomakehurst.wiremock.stubbing.Scenario.STARTED;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.verification.LoggedRequest;
+import java.net.SocketTimeoutException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -37,10 +45,39 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
 
-/** NewsItems resource contract cases RES-217 through RES-232, sync and async. */
+/** NewsItems resource contract cases RES-217 through RES-232 and RES-427 through RES-428. */
 @ExtendWith(ExecutedCaseTracker.class)
 class NewsItemsTest {
   private static final String BASE = "/news_centers/7/news_items";
+  private static final String SHIPPING_PATH = "/news_centers/3/news_items/shipping_preview";
+  private static final String SHIPPING_PREVIEW =
+      "{\"review\":\"shipping-review-token-3\","
+          + "\"changes\":["
+          + "{\"topic_id\":42,\"idea\":\"open\",\"next_idea\":\"shipped\","
+          + "\"post\":\"planned\",\"next_post\":\"planned\",\"state\":\"published\","
+          + "\"live_title\":\"Export reports\",\"can_update_both\":true,"
+          + "\"notification\":\"followers\",\"stops_release\":false,"
+          + "\"shared_release\":false,\"server_note\":\"kept\"},"
+          + "{\"topic_id\":57,\"idea\":\"planned\",\"next_idea\":\"shipped\","
+          + "\"post\":null,\"next_post\":null,\"state\":null,"
+          + "\"live_title\":null,\"can_update_both\":false,"
+          + "\"notification\":\"none\",\"stops_release\":false,"
+          + "\"shared_release\":false,\"server_note\":\"kept-57\"}"
+          + "],\"server_extra\":\"kept\"}";
+  private static final String SHIPPING_READ_ONLY = "sk-gist-read-only";
+  private static final String SHIPPING_OAUTH_DENIED = "oauth-no-news";
+  private static final String SHIPPING_INVALID_RECORD =
+      "{\"errors\":[{\"code\":\"invalid_record\","
+          + "\"message\":\"Invalid News shipping parameters\"}]}";
+  private static final String SHIPPING_READ_ONLY_ERROR =
+      "{\"errors\":[{\"code\":\"action_forbidden\","
+          + "\"message\":\"This API key is read only\"}]}";
+  private static final String SHIPPING_OAUTH_ERROR =
+      "{\"errors\":[{\"code\":\"authentication_failed\","
+          + "\"message\":\"Invalid access token\"}]}";
+  private static final String SHIPPING_UNAVAILABLE =
+      "{\"status\":\"error\",\"errors\":\"Unavailable\"}";
+  private static final String SHIPPING_RATE_LIMITED = "{\"message\":\"Too many requests\"}";
   private static WireMockServer server;
 
   @BeforeAll
@@ -61,7 +98,19 @@ class NewsItemsTest {
   }
 
   private static GistClient client(int maxRetries, TestSupport.RecordingPause pause) {
-    return TestSupport.clientBuilder(server.baseUrl(), maxRetries, pause).build();
+    return client(TestSupport.TOKEN, maxRetries, pause);
+  }
+
+  private static GistClient client(
+      String token, int maxRetries, TestSupport.RecordingPause pause) {
+    return GistClient.builder()
+        .accessToken(token)
+        .baseUrl(server.baseUrl())
+        .openTimeout(Duration.ofSeconds(2))
+        .readTimeout(Duration.ofSeconds(2))
+        .maxRetries(maxRetries)
+        .hooks(TestSupport.hooks(pause))
+        .build();
   }
 
   private static GistClient client() {
@@ -83,6 +132,52 @@ class NewsItemsTest {
     } catch (ExecutionException e) {
       return e.getCause();
     }
+  }
+
+  private static Throwable callFailure(
+      boolean async, Executable syncCall, Supplier<? extends CompletableFuture<?>> asyncCall)
+      throws Exception {
+    if (!async) {
+      return assertThrows(Error.class, syncCall);
+    }
+    return asyncFailure(asyncCall.get());
+  }
+
+  private static void assertJson(String expected, JsonNode actual) throws Exception {
+    assertEquals(Json.parse(expected), actual);
+  }
+
+  private static boolean hasCause(Throwable failure, Class<? extends Throwable> expected) {
+    Throwable current = failure;
+    while (current != null) {
+      if (expected.isInstance(current)) {
+        return true;
+      }
+      current = current.getCause();
+    }
+    return false;
+  }
+
+  private static void assertNoSecrets(String diagnostic, String... secrets) {
+    assertNotNull(diagnostic);
+    for (String secret : secrets) {
+      assertFalse(diagnostic.contains(secret), "diagnostic contained sensitive data");
+    }
+  }
+
+  private static void assertApiError(
+      Throwable failure,
+      Class<? extends ApiError> expectedClass,
+      int status,
+      String code,
+      String message,
+      String body) throws Exception {
+    ApiError error = assertInstanceOf(expectedClass, failure);
+    assertEquals(expectedClass, error.getClass());
+    assertEquals(Integer.valueOf(status), error.getStatus());
+    assertEquals(code, error.getCode());
+    assertEquals(message, error.getMessage());
+    assertEquals(body, error.getBody());
   }
 
   private static void assertLocalFailure(
@@ -568,5 +663,424 @@ class NewsItemsTest {
         .withRequestBody(equalTo(expectedBody)));
     server.verify(2, patchRequestedFor(urlEqualTo(BASE + "/11"))
         .withRequestBody(equalTo(expectedBody)));
+  }
+
+  @Test
+  @Tag("RES-427")
+  void shippingPreviewOrdersIdeaIdsAndUnwrapsPreviewWithoutPublishing() throws Exception {
+    String payload = "{\"idea_ids\":[42,57],\"ship_posts_on_publish\":false}";
+    server.stubFor(post(urlEqualTo(SHIPPING_PATH))
+        .withRequestBody(equalTo(payload))
+        .willReturn(aResponse().withStatus(200).withBody(
+            "{\"preview\":" + SHIPPING_PREVIEW + ",\"outer_extra\":\"ignored\"}")));
+    List<Object> ideaIds = new ArrayList<>(List.of(42, 57));
+    Map<String, Object> attrs = new LinkedHashMap<>();
+    attrs.put("idea_ids", ideaIds);
+    attrs.put("ship_posts_on_publish", false);
+    Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
+    try (GistClient client = client()) {
+      for (boolean async : new boolean[] {false, true}) {
+        JsonNode preview = async
+            ? await(client.newsItems().shippingPreviewAsync(3, attrs))
+            : client.newsItems().shippingPreview(3, attrs);
+        assertJson(SHIPPING_PREVIEW, preview);
+        assertNull(preview.get("preview"));
+        assertNull(preview.get("outer_extra"));
+        assertEquals("shipping-review-token-3", preview.get("review").asText());
+        assertEquals(2, preview.get("changes").size());
+        assertEquals(42, preview.get("changes").get(0).get("topic_id").asInt());
+        assertEquals(57, preview.get("changes").get(1).get("topic_id").asInt());
+        assertEquals("kept", preview.get("changes").get(0).get("server_note").asText());
+        assertEquals("kept-57", preview.get("changes").get(1).get("server_note").asText());
+        assertEquals("kept", preview.get("server_extra").asText());
+      }
+    }
+    assertEquals(snapshot, attrs);
+    assertSame(ideaIds, attrs.get("idea_ids"));
+    assertEquals(List.of(42, 57), ideaIds);
+    List<LoggedRequest> requests = server.findAll(postRequestedFor(urlEqualTo(SHIPPING_PATH)));
+    assertEquals(2, requests.size());
+    for (LoggedRequest request : requests) {
+      assertEquals("Bearer " + TestSupport.TOKEN, request.getHeader("Authorization"));
+      assertEquals("application/json", request.getHeader("Content-Type"));
+      assertEquals("application/json", request.getHeader("Accept"));
+      assertTrue(
+          request.getHeader("User-Agent").startsWith("gist-api-java/1.1.0 java/"),
+          request.getHeader("User-Agent"));
+      assertEquals(payload, request.getBodyAsString());
+    }
+    server.verify(0, anyRequestedFor(urlMatching(".*\\?.*")));
+    server.verify(0, getRequestedFor(anyUrl()));
+    server.verify(0, patchRequestedFor(anyUrl()));
+    server.verify(0, deleteRequestedFor(anyUrl()));
+    server.verify(0, postRequestedFor(urlMatching(".*/news_items/\\d+.*")));
+    server.verify(0, anyRequestedFor(urlMatching(".*/publish.*")));
+    server.verify(2, postRequestedFor(urlEqualTo(SHIPPING_PATH))
+        .withRequestBody(equalTo(payload)));
+    server.verify(2, anyRequestedFor(anyUrl()));
+  }
+
+  @Test
+  @Tag("RES-428")
+  void shippingPreviewOmitsFalseRejectsLocalInputsAndCoversPermissionsRetriesAndTimeouts()
+      throws Exception {
+    Map<String, Object> omittedAttrs =
+        TestSupport.map("idea_ids", new ArrayList<>(List.of(57, 42)));
+    Map<String, Object> omittedSnapshot = new LinkedHashMap<>(omittedAttrs);
+    String omittedPayload = "{\"idea_ids\":[57,42]}";
+    server.stubFor(post(urlEqualTo(SHIPPING_PATH))
+        .withRequestBody(equalTo(omittedPayload))
+        .willReturn(aResponse().withStatus(200)
+            .withBody("{\"preview\":" + SHIPPING_PREVIEW + "}")));
+    String encodedPath =
+        "/news_centers/launch%2F3%20%2B%40%2Ev1/news_items/shipping_preview";
+    String duplicatePayload = "{\"idea_ids\":[42,42]}";
+    server.stubFor(post(urlEqualTo(encodedPath))
+        .withRequestBody(equalTo(duplicatePayload))
+        .willReturn(aResponse().withStatus(422).withBody(SHIPPING_INVALID_RECORD)));
+    String emptyPayload = "{\"idea_ids\":[]}";
+    server.stubFor(post(urlEqualTo(SHIPPING_PATH))
+        .withRequestBody(equalTo(emptyPayload))
+        .willReturn(aResponse().withStatus(422).withBody(SHIPPING_INVALID_RECORD)));
+    String nonBooleanPayload =
+        "{\"idea_ids\":[43],\"ship_posts_on_publish\":\"false\"}";
+    server.stubFor(post(urlEqualTo(SHIPPING_PATH))
+        .withRequestBody(equalTo(nonBooleanPayload))
+        .willReturn(aResponse().withStatus(422).withBody(SHIPPING_INVALID_RECORD)));
+    String extraKeyPayload = "{\"idea_ids\":[44],\"note\":\"kept\"}";
+    server.stubFor(post(urlEqualTo(SHIPPING_PATH))
+        .withRequestBody(equalTo(extraKeyPayload))
+        .willReturn(aResponse().withStatus(422).withBody(SHIPPING_INVALID_RECORD)));
+    String readOnlyPayload =
+        "{\"idea_ids\":[7],\"ship_posts_on_publish\":false}";
+    server.stubFor(post(urlEqualTo(SHIPPING_PATH))
+        .withRequestBody(equalTo(readOnlyPayload))
+        .withHeader("Authorization", equalTo("Bearer " + SHIPPING_READ_ONLY))
+        .willReturn(aResponse().withStatus(403).withBody(SHIPPING_READ_ONLY_ERROR)));
+    String oauthPayload = "{\"idea_ids\":[8]}";
+    server.stubFor(post(urlEqualTo(SHIPPING_PATH))
+        .withRequestBody(equalTo(oauthPayload))
+        .withHeader("Authorization", equalTo("Bearer " + SHIPPING_OAUTH_DENIED))
+        .willReturn(aResponse().withStatus(401).withBody(SHIPPING_OAUTH_ERROR)));
+    String retryPayload =
+        "{\"idea_ids\":[101,102],\"ship_posts_on_publish\":false}";
+    String retryScenario = "news-shipping-preview-429";
+    server.stubFor(post(urlEqualTo(SHIPPING_PATH))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs(STARTED)
+        .willSetStateTo("sync-success")
+        .willReturn(aResponse().withStatus(429).withBody(SHIPPING_RATE_LIMITED)));
+    server.stubFor(post(urlEqualTo(SHIPPING_PATH))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs("sync-success")
+        .willSetStateTo("async-rate")
+        .willReturn(aResponse().withStatus(200)
+            .withBody("{\"preview\":" + SHIPPING_PREVIEW + "}")));
+    server.stubFor(post(urlEqualTo(SHIPPING_PATH))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs("async-rate")
+        .willSetStateTo("async-success")
+        .willReturn(aResponse().withStatus(429).withBody(SHIPPING_RATE_LIMITED)));
+    server.stubFor(post(urlEqualTo(SHIPPING_PATH))
+        .withRequestBody(equalTo(retryPayload))
+        .inScenario(retryScenario)
+        .whenScenarioStateIs("async-success")
+        .willReturn(aResponse().withStatus(200)
+            .withBody("{\"preview\":" + SHIPPING_PREVIEW + "}")));
+    String unavailablePayload = "{\"idea_ids\":[201]}";
+    server.stubFor(post(urlEqualTo(SHIPPING_PATH))
+        .withRequestBody(equalTo(unavailablePayload))
+        .willReturn(aResponse().withStatus(503).withBody(SHIPPING_UNAVAILABLE)));
+    Map<String, Object> baseAttrs =
+        TestSupport.map("idea_ids", new ArrayList<>(List.of(42)));
+    Map<String, Object> duplicateAttrs =
+        TestSupport.map("idea_ids", new ArrayList<>(List.of(42, 42)));
+    Map<String, Object> emptyAttrs = TestSupport.map("idea_ids", new ArrayList<>());
+    Map<String, Object> nonBooleanAttrs = TestSupport.map(
+        "idea_ids", new ArrayList<>(List.of(43)), "ship_posts_on_publish", "false");
+    Map<String, Object> extraKeyAttrs = TestSupport.map(
+        "idea_ids", new ArrayList<>(List.of(44)), "note", "kept");
+    Map<String, Object> readOnlyAttrs = TestSupport.map(
+        "idea_ids", new ArrayList<>(List.of(7)), "ship_posts_on_publish", false);
+    Map<String, Object> oauthAttrs =
+        TestSupport.map("idea_ids", new ArrayList<>(List.of(8)));
+    Map<String, Object> retryAttrs = TestSupport.map(
+        "idea_ids", new ArrayList<>(List.of(101, 102)), "ship_posts_on_publish", false);
+    Map<String, Object> failAttrs =
+        TestSupport.map("idea_ids", new ArrayList<>(List.of(201)));
+    TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+    try (GistClient client = client();
+        GistClient readOnly = client(SHIPPING_READ_ONLY, 0, pause);
+        GistClient oauth = client(SHIPPING_OAUTH_DENIED, 0, pause);
+        GistClient retrying = client(TestSupport.TOKEN, 2, pause)) {
+      for (boolean async : new boolean[] {false, true}) {
+        for (Object invalid : new Object[] {null, "", " "}) {
+          assertLocalFailure(
+              async,
+              () -> client.newsItems().shippingPreview(invalid, baseAttrs),
+              () -> client.newsItems().shippingPreviewAsync(invalid, baseAttrs),
+              "news_center_id is required");
+        }
+        for (String invalid : new String[] {".", ".."}) {
+          assertLocalFailure(
+              async,
+              () -> client.newsItems().shippingPreview(invalid, baseAttrs),
+              () -> client.newsItems().shippingPreviewAsync(invalid, baseAttrs),
+              "news_center_id is invalid");
+        }
+        List<Object> reviewIdeas = new ArrayList<>(List.of(42));
+        Map<String, Object> withReview = new LinkedHashMap<>();
+        withReview.put("idea_ids", reviewIdeas);
+        withReview.put("shipping_review", "never-send");
+        Map<String, Object> reviewSnapshot = new LinkedHashMap<>(withReview);
+        assertLocalFailure(
+            async,
+            () -> client.newsItems().shippingPreview(3, withReview),
+            () -> client.newsItems().shippingPreviewAsync(3, withReview),
+            "shipping_review is not accepted");
+        assertEquals(reviewSnapshot, withReview);
+        assertSame(reviewIdeas, withReview.get("idea_ids"));
+        assertEquals(List.of(42), reviewIdeas);
+
+        Map<String, Object> extraWithReview = new LinkedHashMap<>();
+        extraWithReview.put("idea_ids", new ArrayList<>(List.of(42)));
+        extraWithReview.put("note", "kept");
+        extraWithReview.put("shipping_review", "never-send");
+        Map<String, Object> extraSnapshot = new LinkedHashMap<>(extraWithReview);
+        assertLocalFailure(
+            async,
+            () -> client.newsItems().shippingPreview(3, extraWithReview),
+            () -> client.newsItems().shippingPreviewAsync(3, extraWithReview),
+            "shipping_review is not accepted");
+        assertEquals(extraSnapshot, extraWithReview);
+      }
+      server.verify(0, anyRequestedFor(anyUrl()));
+
+      for (boolean async : new boolean[] {false, true}) {
+        JsonNode preview = async
+            ? await(client.newsItems().shippingPreviewAsync(3, omittedAttrs))
+            : client.newsItems().shippingPreview(3, omittedAttrs);
+        assertJson(SHIPPING_PREVIEW, preview);
+        assertNull(preview.get("preview"));
+      }
+      assertEquals(omittedSnapshot, omittedAttrs);
+      assertEquals(List.of(57, 42), omittedAttrs.get("idea_ids"));
+
+      for (boolean async : new boolean[] {false, true}) {
+        Throwable encoded = callFailure(
+            async,
+            () -> client.newsItems().shippingPreview("launch/3 +@.v1", duplicateAttrs),
+            () -> client.newsItems().shippingPreviewAsync("launch/3 +@.v1", duplicateAttrs));
+        assertApiError(
+            encoded, UnprocessableEntityError.class, 422, "invalid_record",
+            "Invalid News shipping parameters", SHIPPING_INVALID_RECORD);
+        UnprocessableEntityError encodedError =
+            assertInstanceOf(UnprocessableEntityError.class, encoded);
+        assertEquals(1, encodedError.getErrors().size());
+        assertEquals("invalid_record", encodedError.getErrors().get(0).get("code").asText());
+        assertEquals(
+            "Invalid News shipping parameters",
+            encodedError.getErrors().get(0).get("message").asText());
+        assertEquals(List.of(42, 42), duplicateAttrs.get("idea_ids"));
+
+        for (Map<String, Object> invalid : List.of(
+            emptyAttrs, nonBooleanAttrs, extraKeyAttrs)) {
+          Throwable failure = callFailure(
+              async,
+              () -> client.newsItems().shippingPreview(3, invalid),
+              () -> client.newsItems().shippingPreviewAsync(3, invalid));
+          assertApiError(
+              failure, UnprocessableEntityError.class, 422, "invalid_record",
+              "Invalid News shipping parameters", SHIPPING_INVALID_RECORD);
+        }
+
+        Throwable readonlyFailure = callFailure(
+            async,
+            () -> readOnly.newsItems().shippingPreview(3, readOnlyAttrs),
+            () -> readOnly.newsItems().shippingPreviewAsync(3, readOnlyAttrs));
+        assertApiError(
+            readonlyFailure, PermissionError.class, 403, "action_forbidden",
+            "This API key is read only", SHIPPING_READ_ONLY_ERROR);
+        assertNoSecrets(readonlyFailure.getMessage(), SHIPPING_READ_ONLY);
+
+        Throwable oauthFailure = callFailure(
+            async,
+            () -> oauth.newsItems().shippingPreview(3, oauthAttrs),
+            () -> oauth.newsItems().shippingPreviewAsync(3, oauthAttrs));
+        assertApiError(
+            oauthFailure, AuthenticationError.class, 401, "authentication_failed",
+            "Invalid access token", SHIPPING_OAUTH_ERROR);
+        assertNoSecrets(oauthFailure.getMessage(), SHIPPING_OAUTH_DENIED);
+
+        pause.clear();
+        JsonNode retried = async
+            ? await(retrying.newsItems().shippingPreviewAsync(3, retryAttrs))
+            : retrying.newsItems().shippingPreview(3, retryAttrs);
+        assertJson(SHIPPING_PREVIEW, retried);
+        assertEquals(1, pause.delays.size());
+        assertEquals(Duration.ofSeconds(1), pause.delays.get(0));
+        pause.clear();
+
+        Throwable failedFailure = callFailure(
+            async,
+            () -> retrying.newsItems().shippingPreview(3, failAttrs),
+            () -> retrying.newsItems().shippingPreviewAsync(3, failAttrs));
+        ServerError failedError = assertInstanceOf(ServerError.class, failedFailure);
+        assertEquals(Integer.valueOf(503), failedError.getStatus());
+        assertEquals("Unavailable", failedError.getMessage());
+        assertTrue(pause.delays.isEmpty());
+        assertNoSecrets(failedError.getMessage(), TestSupport.TOKEN);
+      }
+      assertTrue(pause.delays.isEmpty());
+      for (GistClient instance : List.of(client, readOnly, oauth, retrying)) {
+        assertNoSecrets(
+            instance.toString(), TestSupport.TOKEN, SHIPPING_READ_ONLY, SHIPPING_OAUTH_DENIED);
+        assertNoSecrets(
+            instance.newsItems().toString(),
+            TestSupport.TOKEN, SHIPPING_READ_ONLY, SHIPPING_OAUTH_DENIED);
+      }
+    }
+
+    Map<String, Object> timeoutAttrs =
+        TestSupport.map("idea_ids", new ArrayList<>(List.of(202)));
+    for (boolean async : new boolean[] {false, true}) {
+      TestSupport.RecordingPause timeoutPause = new TestSupport.RecordingPause();
+      try (LocalHttpFixture fixture = LocalHttpFixture.stallHeaders()) {
+        try (GistClient timeoutClient =
+            TestSupport.clientBuilder(fixture.baseUrl(), 2, timeoutPause)
+                .readTimeout(Duration.ofMillis(150))
+                .build()) {
+          Throwable timeoutFailure = callFailure(
+              async,
+              () -> timeoutClient.newsItems().shippingPreview(3, timeoutAttrs),
+              () -> timeoutClient.newsItems().shippingPreviewAsync(3, timeoutAttrs));
+          ConnectionError timeoutError = assertInstanceOf(ConnectionError.class, timeoutFailure);
+          assertNotNull(timeoutError.getCause());
+          assertTrue(
+              hasCause(timeoutError, SocketTimeoutException.class),
+              String.valueOf(timeoutError.getCause()));
+          assertNoSecrets(timeoutError.getMessage(), TestSupport.TOKEN);
+          assertTrue(timeoutPause.delays.isEmpty());
+        }
+        assertEquals(1, fixture.connectionCount());
+        assertEquals(1, fixture.requests().size());
+        assertTrue(
+            fixture.requests().get(0).startsWith(
+                "POST /news_centers/3/news_items/shipping_preview "),
+            fixture.requests().get(0));
+      }
+    }
+
+    server.verify(2, postRequestedFor(urlEqualTo(SHIPPING_PATH))
+        .withRequestBody(equalTo(omittedPayload))
+        .withHeader("Authorization", equalTo("Bearer " + TestSupport.TOKEN))
+        .withHeader("Content-Type", equalTo("application/json")));
+    server.verify(2, postRequestedFor(urlEqualTo(encodedPath))
+        .withRequestBody(equalTo(duplicatePayload))
+        .withHeader("Content-Type", equalTo("application/json")));
+    for (String payload : List.of(emptyPayload, nonBooleanPayload, extraKeyPayload)) {
+      server.verify(2, postRequestedFor(urlEqualTo(SHIPPING_PATH))
+          .withRequestBody(equalTo(payload))
+          .withHeader("Authorization", equalTo("Bearer " + TestSupport.TOKEN))
+          .withHeader("Content-Type", equalTo("application/json")));
+    }
+    server.verify(2, postRequestedFor(urlEqualTo(SHIPPING_PATH))
+        .withRequestBody(equalTo(readOnlyPayload))
+        .withHeader("Authorization", equalTo("Bearer " + SHIPPING_READ_ONLY))
+        .withHeader("Content-Type", equalTo("application/json")));
+    server.verify(2, postRequestedFor(urlEqualTo(SHIPPING_PATH))
+        .withRequestBody(equalTo(oauthPayload))
+        .withHeader("Authorization", equalTo("Bearer " + SHIPPING_OAUTH_DENIED))
+        .withHeader("Content-Type", equalTo("application/json")));
+    server.verify(4, postRequestedFor(urlEqualTo(SHIPPING_PATH))
+        .withRequestBody(equalTo(retryPayload))
+        .withHeader("Content-Type", equalTo("application/json")));
+    server.verify(2, postRequestedFor(urlEqualTo(SHIPPING_PATH))
+        .withRequestBody(equalTo(unavailablePayload))
+        .withHeader("Content-Type", equalTo("application/json")));
+    server.verify(0, anyRequestedFor(urlMatching(".*\\?.*")));
+    server.verify(0, getRequestedFor(anyUrl()));
+    server.verify(0, patchRequestedFor(anyUrl()));
+    server.verify(0, deleteRequestedFor(anyUrl()));
+    server.verify(0, postRequestedFor(urlMatching(".*/news_items/\\d+.*")));
+    server.verify(0, anyRequestedFor(urlMatching(".*/publish.*")));
+    List<LoggedRequest> posts = server.findAll(postRequestedFor(anyUrl()));
+    assertEquals(20, posts.size());
+    for (LoggedRequest request : posts) {
+      assertFalse(request.getBodyAsString().contains("shipping_review"));
+    }
+    server.verify(20, anyRequestedFor(anyUrl()));
+  }
+
+  @Test
+  void shippingPreviewRaisesOnHttp200ErrorsBody() throws Exception {
+    String message = "Something went wrong. Please try again later.";
+    Map<String, Object> attrs = TestSupport.map("idea_ids", List.of(42));
+    for (boolean async : new boolean[] {false, true}) {
+      server.resetAll();
+      server.stubFor(post(urlEqualTo(SHIPPING_PATH))
+          .willReturn(aResponse().withStatus(200)
+              .withBody("{\"errors\":[\"" + message + "\"]}")));
+      try (GistClient client = client()) {
+        assertUnprocessable(
+            message,
+            async,
+            () -> client.newsItems().shippingPreview(3, attrs),
+            () -> client.newsItems().shippingPreviewAsync(3, attrs));
+      }
+      server.verify(1, postRequestedFor(urlEqualTo(SHIPPING_PATH)));
+    }
+  }
+
+  @Test
+  void shippingPreviewLostResponseMakesOneAttemptWithRetriesEnabled() throws Exception {
+    Map<String, Object> attrs = TestSupport.map("idea_ids", List.of(202));
+    for (boolean async : new boolean[] {false, true}) {
+      TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+      try (LocalHttpFixture fixture = LocalHttpFixture.closeWithoutResponse();
+          GistClient client =
+              TestSupport.clientBuilder(fixture.baseUrl(), 2, pause).build()) {
+        Throwable failure = callFailure(
+            async,
+            () -> client.newsItems().shippingPreview(3, attrs),
+            () -> client.newsItems().shippingPreviewAsync(3, attrs));
+        ConnectionError error = assertInstanceOf(ConnectionError.class, failure);
+        assertNotNull(error.getCause());
+        assertEquals(1, fixture.connectionCount());
+        assertEquals(1, fixture.requests().size());
+        assertTrue(
+            fixture.requests().get(0).startsWith(
+                "POST /news_centers/3/news_items/shipping_preview "),
+            fixture.requests().get(0));
+        assertTrue(pause.delays.isEmpty());
+      }
+    }
+  }
+
+  @Test
+  void shippingPreviewAsyncCancellationMarksFutureCancelledWithoutReplay()
+      throws Exception {
+    Map<String, Object> attrs = TestSupport.map("idea_ids", List.of(202));
+    TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+    try (LocalHttpFixture fixture = LocalHttpFixture.stallHeaders();
+        GistClient client =
+            TestSupport.clientBuilder(fixture.baseUrl(), 2, pause).build()) {
+      CompletableFuture<JsonNode> future =
+          client.newsItems().shippingPreviewAsync(3, attrs);
+      assertTrue(fixture.awaitRequestReceived(2, TimeUnit.SECONDS));
+      assertTrue(future.cancel(true));
+      assertTrue(future.isCancelled());
+      Thread.sleep(150);
+      assertEquals(1, fixture.connectionCount());
+      assertTrue(pause.delays.isEmpty());
+      assertEquals(1, fixture.requests().size());
+      assertTrue(
+          fixture.requests().get(0).startsWith(
+              "POST /news_centers/3/news_items/shipping_preview "),
+          fixture.requests().get(0));
+    }
   }
 }

@@ -383,7 +383,7 @@ class GistClientTest {
       assertEquals("application/json", request.getHeader("Accept"));
       assertEquals("Bearer tok", request.getHeader("Authorization"));
       assertTrue(
-          request.getHeader("User-Agent").startsWith("gist-api-java/1.0.0 java/"),
+          request.getHeader("User-Agent").startsWith("gist-api-java/1.1.0 java/"),
           request.getHeader("User-Agent"));
       assertFalse(request.containsHeader("Content-Type"));
     }
@@ -444,6 +444,17 @@ class GistClientTest {
       assertSame(client.deals(), client.deals());
       assertSame(client.articles(), client.articles());
       assertSame(client.collections(), client.collections());
+      assertSame(client.helpCenter(), client.helpCenter());
+      assertSame(client.articleRedirects(), client.articleRedirects());
+      assertSame(client.ticketTypes(), client.ticketTypes());
+      assertSame(client.ticketStates(), client.ticketStates());
+      assertSame(client.tickets(), client.tickets());
+      assertSame(client.ideas(), client.ideas());
+      assertSame(client.ideaIssues(), client.ideaIssues());
+      assertSame(client.insights(), client.insights());
+      assertSame(client.boards(), client.boards());
+      assertSame(client.roadmap(), client.roadmap());
+      assertSame(client.posts(), client.posts());
       assertSame(client.assets(), client.assets());
       assertSame(client.newsCenters(), client.newsCenters());
       assertSame(client.newsItems(), client.newsItems());
@@ -458,6 +469,17 @@ class GistClientTest {
       assertInstanceOf(Deals.class, client.deals());
       assertInstanceOf(Articles.class, client.articles());
       assertInstanceOf(Collections.class, client.collections());
+      assertInstanceOf(HelpCenter.class, client.helpCenter());
+      assertInstanceOf(ArticleRedirects.class, client.articleRedirects());
+      assertInstanceOf(TicketTypes.class, client.ticketTypes());
+      assertInstanceOf(TicketStates.class, client.ticketStates());
+      assertInstanceOf(Tickets.class, client.tickets());
+      assertInstanceOf(Ideas.class, client.ideas());
+      assertInstanceOf(IdeaIssues.class, client.ideaIssues());
+      assertInstanceOf(Insights.class, client.insights());
+      assertInstanceOf(Boards.class, client.boards());
+      assertInstanceOf(Roadmap.class, client.roadmap());
+      assertInstanceOf(Posts.class, client.posts());
       assertInstanceOf(Assets.class, client.assets());
       assertInstanceOf(NewsCenters.class, client.newsCenters());
       assertInstanceOf(NewsItems.class, client.newsItems());

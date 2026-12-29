@@ -33,6 +33,17 @@ public final class GistClient implements AutoCloseable {
   private final Deals deals;
   private final Articles articles;
   private final Collections collections;
+  private final HelpCenter helpCenter;
+  private final ArticleRedirects articleRedirects;
+  private final TicketTypes ticketTypes;
+  private final TicketStates ticketStates;
+  private final Tickets tickets;
+  private final Ideas ideas;
+  private final IdeaIssues ideaIssues;
+  private final Insights insights;
+  private final Boards boards;
+  private final Roadmap roadmap;
+  private final Posts posts;
   private final Assets assets;
   private final NewsCenters newsCenters;
   private final NewsItems newsItems;
@@ -60,6 +71,17 @@ public final class GistClient implements AutoCloseable {
     this.deals = new Deals(transport);
     this.articles = new Articles(transport);
     this.collections = new Collections(transport);
+    this.helpCenter = new HelpCenter(transport);
+    this.articleRedirects = new ArticleRedirects(transport);
+    this.ticketTypes = new TicketTypes(transport);
+    this.ticketStates = new TicketStates(transport);
+    this.tickets = new Tickets(transport);
+    this.ideas = new Ideas(transport);
+    this.ideaIssues = new IdeaIssues(transport);
+    this.insights = new Insights(transport);
+    this.boards = new Boards(transport);
+    this.roadmap = new Roadmap(transport);
+    this.posts = new Posts(transport);
     this.assets = new Assets(transport);
     this.newsCenters = new NewsCenters(transport);
     this.newsItems = new NewsItems(transport);
@@ -144,6 +166,50 @@ public final class GistClient implements AutoCloseable {
 
   public Collections collections() {
     return collections;
+  }
+
+  public HelpCenter helpCenter() {
+    return helpCenter;
+  }
+
+  public ArticleRedirects articleRedirects() {
+    return articleRedirects;
+  }
+
+  public TicketTypes ticketTypes() {
+    return ticketTypes;
+  }
+
+  public TicketStates ticketStates() {
+    return ticketStates;
+  }
+
+  public Tickets tickets() {
+    return tickets;
+  }
+
+  public Ideas ideas() {
+    return ideas;
+  }
+
+  public IdeaIssues ideaIssues() {
+    return ideaIssues;
+  }
+
+  public Insights insights() {
+    return insights;
+  }
+
+  public Boards boards() {
+    return boards;
+  }
+
+  public Roadmap roadmap() {
+    return roadmap;
+  }
+
+  public Posts posts() {
+    return posts;
   }
 
   public Assets assets() {

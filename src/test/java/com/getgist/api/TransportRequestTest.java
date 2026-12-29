@@ -87,7 +87,7 @@ class TransportRequestTest {
         assertEquals(1, lines.stream().filter(l -> l.startsWith("User-Agent:")).count());
         assertTrue(lines.contains("Authorization: Bearer tok"));
         assertTrue(lines.contains("Accept: application/json"));
-        assertTrue(lines.contains("User-Agent: gist-api-java/1.0.0 java/"
+        assertTrue(lines.contains("User-Agent: gist-api-java/1.1.0 java/"
             + System.getProperty("java.version")));
         assertTrue(lines.stream().noneMatch(l -> l.toLowerCase().startsWith("content-type:")));
         assertTrue(lines.stream().noneMatch(l -> l.toLowerCase().startsWith("cookie:")));

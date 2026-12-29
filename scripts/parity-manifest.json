@@ -1,5 +1,5 @@
 {
-  "contract_sha256": "4235f3fe55fd1642b9195b6f9ca94f13ef6889f658a8aaf50bf50183d2c8d22b",
+  "contract_sha256": "6663b839b10bb40edc79c9f9ed3a6dd0f571f36274dfdc94547111f67b8a26b1",
   "operations": [
     "client.token_info",
     "contacts.list",
@@ -130,7 +130,66 @@
     "ecommerce.categories.create",
     "ecommerce.categories.update",
     "ecommerce.carts.create",
-    "ecommerce.carts.delete"
+    "ecommerce.carts.delete",
+    "article_redirects.list",
+    "article_redirects.find",
+    "article_redirects.create",
+    "article_redirects.update",
+    "article_redirects.delete",
+    "collections.contents",
+    "collections.update_contents",
+    "help_center.contents",
+    "help_center.update_contents",
+    "ticket_types.list",
+    "ticket_types.find",
+    "ticket_states.list",
+    "tickets.list",
+    "tickets.find",
+    "tickets.search",
+    "tickets.create",
+    "conversations.convert_to_ticket",
+    "tickets.update",
+    "tickets.messages",
+    "tickets.add_note",
+    "tickets.assign",
+    "tickets.change_status",
+    "tickets.link",
+    "tickets.unlink",
+    "tickets.share",
+    "tickets.delete",
+    "ideas.list",
+    "ideas.find",
+    "ideas.create",
+    "ideas.update",
+    "ideas.status_preview",
+    "ideas.change_status",
+    "idea_issues.list",
+    "idea_issues.search",
+    "idea_issues.create",
+    "idea_issues.update",
+    "idea_issues.refresh",
+    "idea_issues.status_event",
+    "idea_issues.unlink",
+    "insights.list",
+    "insights.find",
+    "insights.create",
+    "insights.update",
+    "insights.extract",
+    "insights.extraction",
+    "boards.list",
+    "boards.find",
+    "roadmap.list",
+    "roadmap.find",
+    "posts.list",
+    "posts.find",
+    "posts.create",
+    "posts.update",
+    "posts.preview",
+    "posts.publish",
+    "posts.unpublish",
+    "posts.status_preview",
+    "posts.change_status",
+    "news_items.shipping_preview"
   ],
   "cases": [
     "CORE-001",
@@ -574,7 +633,125 @@
     "RES-307",
     "RES-308",
     "RES-309",
-    "RES-310"
+    "RES-310",
+    "RES-311",
+    "RES-312",
+    "RES-313",
+    "RES-314",
+    "RES-315",
+    "RES-316",
+    "RES-317",
+    "RES-318",
+    "RES-319",
+    "RES-320",
+    "RES-321",
+    "RES-322",
+    "RES-323",
+    "RES-324",
+    "RES-325",
+    "RES-326",
+    "RES-327",
+    "RES-328",
+    "RES-329",
+    "RES-330",
+    "RES-331",
+    "RES-332",
+    "RES-333",
+    "RES-334",
+    "RES-335",
+    "RES-336",
+    "RES-337",
+    "RES-338",
+    "RES-339",
+    "RES-340",
+    "RES-341",
+    "RES-342",
+    "RES-343",
+    "RES-344",
+    "RES-345",
+    "RES-346",
+    "RES-347",
+    "RES-348",
+    "RES-349",
+    "RES-350",
+    "RES-351",
+    "RES-352",
+    "RES-353",
+    "RES-354",
+    "RES-355",
+    "RES-356",
+    "RES-357",
+    "RES-358",
+    "RES-359",
+    "RES-360",
+    "RES-361",
+    "RES-362",
+    "RES-363",
+    "RES-364",
+    "RES-365",
+    "RES-366",
+    "RES-367",
+    "RES-368",
+    "RES-369",
+    "RES-370",
+    "RES-371",
+    "RES-372",
+    "RES-373",
+    "RES-374",
+    "RES-375",
+    "RES-376",
+    "RES-377",
+    "RES-378",
+    "RES-379",
+    "RES-380",
+    "RES-381",
+    "RES-382",
+    "RES-383",
+    "RES-384",
+    "RES-385",
+    "RES-386",
+    "RES-387",
+    "RES-388",
+    "RES-389",
+    "RES-390",
+    "RES-391",
+    "RES-392",
+    "RES-393",
+    "RES-394",
+    "RES-395",
+    "RES-396",
+    "RES-397",
+    "RES-398",
+    "RES-399",
+    "RES-400",
+    "RES-401",
+    "RES-402",
+    "RES-403",
+    "RES-404",
+    "RES-405",
+    "RES-406",
+    "RES-407",
+    "RES-408",
+    "RES-409",
+    "RES-410",
+    "RES-411",
+    "RES-412",
+    "RES-413",
+    "RES-414",
+    "RES-415",
+    "RES-416",
+    "RES-417",
+    "RES-418",
+    "RES-419",
+    "RES-420",
+    "RES-421",
+    "RES-422",
+    "RES-423",
+    "RES-424",
+    "RES-425",
+    "RES-426",
+    "RES-427",
+    "RES-428"
   ],
   "operation_tests": {
     "client.token_info": [
@@ -966,6 +1143,183 @@
     ],
     "ecommerce.carts.delete": [
       "EcommerceCartsTest::deleteDeletesCustomerCartWithBodylessRequest"
+    ],
+    "article_redirects.list": [
+      "ArticleRedirectsTest::listRequestsQueryParamsAndReturnsPage"
+    ],
+    "article_redirects.find": [
+      "ArticleRedirectsTest::findFetchesRedirectAndUnwrapsEnvelope"
+    ],
+    "article_redirects.create": [
+      "ArticleRedirectsTest::createPostsAttributesAndUnwrapsEnvelope"
+    ],
+    "article_redirects.update": [
+      "ArticleRedirectsTest::updatePatchesDestinationAndUnwrapsEnvelope"
+    ],
+    "article_redirects.delete": [
+      "ArticleRedirectsTest::deleteSendsBodylessDeleteAndReturnsWholeBody"
+    ],
+    "collections.contents": [
+      "CollectionsTest::contentsRequestsQueryParamsAndReturnsItemsList"
+    ],
+    "collections.update_contents": [
+      "CollectionsTest::updateContentsPatchesJsonAndReturnsWholeSuccessBody"
+    ],
+    "help_center.contents": [
+      "HelpCenterTest::contentsRequestsHomeItemsWithQueryParamsAndReturnsItemsList"
+    ],
+    "help_center.update_contents": [
+      "HelpCenterTest::updateContentsPatchesJsonAndReturnsWholeSuccessBody"
+    ],
+    "ticket_types.list": [
+      "TicketTypesTest::listRequestsActiveTicketTypesAndReturnsSinglePageList"
+    ],
+    "ticket_types.find": [
+      "TicketTypesTest::findFetchesTicketTypeAndUnwrapsTicketTypeEnvelope"
+    ],
+    "ticket_states.list": [
+      "TicketStatesTest::listRequestsTicketStatesAndReturnsSinglePageList"
+    ],
+    "tickets.list": [
+      "TicketsTest::listFiltersByKindAndReturnsTicketsList"
+    ],
+    "tickets.find": [
+      "TicketsTest::findFetchesTicketAndUnwrapsTicketEnvelope"
+    ],
+    "tickets.search": [
+      "TicketsSearchTest::searchPostsNestedFilterQueryWithTimeFiltersAndReturnsTicketsList"
+    ],
+    "tickets.create": [
+      "TicketsTest::createCustomerTicketPostsContactMessageActorAndFields"
+    ],
+    "conversations.convert_to_ticket": [
+      "ConversationsTest::convertToTicketPostsConversionAttributesAndUnwraps201TicketEnvelope"
+    ],
+    "tickets.update": [
+      "TicketsTest::updatePatchesTicketAttributesAndUnwrapsTicketEnvelope"
+    ],
+    "tickets.messages": [
+      "TicketsInternalTest::messagesRequestsNotesWithPagingFiltersAndReturnsMessagesList"
+    ],
+    "tickets.add_note": [
+      "TicketsInternalTest::addNotePostsPrivateNoteWithActorAndUnwrapsMessageEnvelope"
+    ],
+    "tickets.assign": [
+      "TicketsInternalTest::assignAssignsTeammateAndUnwrapsTicketEnvelope"
+    ],
+    "tickets.change_status": [
+      "TicketsInternalTest::changeStatusClosesTicketAndUnwrapsTicketEnvelope"
+    ],
+    "tickets.link": [
+      "TicketsLinkingTest::linkPostsConversationAndActorAndUnwrapsTicketEnvelope"
+    ],
+    "tickets.unlink": [
+      "TicketsLinkingTest::unlinkSendsConversationAndActorInDeleteJsonBodyAndUnwrapsTicketEnvelope"
+    ],
+    "tickets.share": [
+      "TicketsLinkingTest::shareSharesTicketWithOptionalActorAndUnwrapsTicketEnvelope"
+    ],
+    "tickets.delete": [
+      "TicketsLinkingTest::deleteSendsNoBodyAndReturnsDeletedTicket"
+    ],
+    "ideas.list": [
+      "IdeasTest::listRequestsFiltersAndReturnsIdeasPage"
+    ],
+    "ideas.find": [
+      "IdeasTest::findFetchesIdeaAndUnwrapsEnvelope"
+    ],
+    "ideas.create": [
+      "IdeasTest::createPostsFlatIdeaAttributesAndUnwrapsIdeaEnvelope"
+    ],
+    "ideas.update": [
+      "IdeasTest::updatePatchesFlatIdeaAttributesAndUnwrapsIdeaEnvelope"
+    ],
+    "ideas.status_preview": [
+      "IdeasTest::statusPreviewPostsStatusAndUnwrapsReviewPreview"
+    ],
+    "ideas.change_status": [
+      "IdeasTest::changeStatusAppliesCallerApprovedReviewAndUnwrapsIdea"
+    ],
+    "idea_issues.list": [
+      "IdeaIssuesTest::listFetchesWholeIssuesBodyWithoutPagingOrUnwrapping"
+    ],
+    "idea_issues.search": [
+      "IdeaIssuesTest::searchPostsProviderAndQueryAndReturnsWholeIssuesBody"
+    ],
+    "idea_issues.create": [
+      "IdeaIssuesTest::createLinksLinearIssueWithOnePostAndReturnsWholeUpdatedListResult"
+    ],
+    "idea_issues.update": [
+      "IdeaIssuesTest::updatePatchesSyncFalseWithExplicitConfirmationAndReturnsWholeUpdatedListResult"
+    ],
+    "idea_issues.refresh": [
+      "IdeaIssuesTest::refreshPostsNoAttributesAndReturnsWholeUpdatedListResult"
+    ],
+    "idea_issues.status_event": [
+      "IdeaIssuesTest::statusEventPostsCallerEventAndReturnsWholeAcceptedBody"
+    ],
+    "idea_issues.unlink": [
+      "IdeaIssuesTest::unlinkSendsConfirmInDeleteJsonBodyAndReturnsWholeUpdatedListResult"
+    ],
+    "insights.list": [
+      "InsightsTest::listSendsFiltersAndPagingAndReturnsInsightsPage"
+    ],
+    "insights.find": [
+      "InsightsTest::findFetchesInsightByIdAndUnwrapsInsightEnvelope"
+    ],
+    "insights.create": [
+      "InsightsTest::createCapturesExternalEvidenceAndUnwrapsInsightEnvelope"
+    ],
+    "insights.update": [
+      "InsightsTest::updatePatchesExternalInsightFieldsAndUnwrapsInsightEnvelope"
+    ],
+    "insights.extract": [
+      "InsightsTest::extractSubmitsConfirmedOrderedTranscriptAndUnwrapsQueuedExtraction"
+    ],
+    "insights.extraction": [
+      "InsightsTest::extractionFetchesOpaqueRequestIdStatesAndUnwrapsExtractionEnvelope"
+    ],
+    "boards.list": [
+      "BoardsTest::listPagesBoardsWithPagingOnlyParametersAndReturnsBoardsPage"
+    ],
+    "boards.find": [
+      "BoardsTest::findFetchesBoardByIdAndUnwrapsBoardEnvelope"
+    ],
+    "roadmap.list": [
+      "RoadmapTest::listFiltersLiveRoadmapRowsByBoardAndStatusAndReturnsRoadmapPage"
+    ],
+    "roadmap.find": [
+      "RoadmapTest::findFetchesLiveRoadmapPostByPublicPostIdAndUnwrapsPostEnvelope"
+    ],
+    "posts.list": [
+      "PostsTest::listFiltersPrivatePostsByStateAndIdeaIdAndReturnsPostsPage"
+    ],
+    "posts.find": [
+      "PostsTest::findFetchesDraftPostByIdAndUnwrapsPostEnvelope"
+    ],
+    "posts.create": [
+      "PostsTest::createCreatesDraftFromIdeaIdAndUnwrapsPostEnvelope"
+    ],
+    "posts.update": [
+      "PostsTest::updateReplacesFullVersionedDraftAndUnwrapsPostEnvelope"
+    ],
+    "posts.preview": [
+      "PostsTest::previewPostsVersionedStatusAndUnwrapsReviewWithoutPublishing"
+    ],
+    "posts.publish": [
+      "PostsTest::publishAppliesReviewedVersionAndUnwrapsPublishedPost"
+    ],
+    "posts.unpublish": [
+      "PostsTest::unpublishVersionedPostAndUnwrapsUnpublishedPost"
+    ],
+    "posts.status_preview": [
+      "PostsTest::statusPreviewPreservesExplicitFalseUpdateBothAndUnwrapsPreview"
+    ],
+    "posts.change_status": [
+      "PostsTest::changeStatusAppliesCallerApprovedChangeAndUnwrapsUpdatedPost"
+    ],
+    "news_items.shipping_preview": [
+      "NewsItemsTest::shippingPreviewOrdersIdeaIdsAndUnwrapsPreviewWithoutPublishing"
     ]
   }
 }

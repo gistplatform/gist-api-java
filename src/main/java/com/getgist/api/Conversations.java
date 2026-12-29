@@ -6,7 +6,10 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
-/** Conversations resource: list/search paging, lifecycle, messages, assignment, priority and tags. */
+/**
+ * Conversations resource: list/search paging, lifecycle, ticket conversion, messages, assignment,
+ * priority and tags.
+ */
 public final class Conversations extends Resource {
   Conversations(Transport transport) {
     super(transport);
@@ -76,6 +79,21 @@ public final class Conversations extends Resource {
 
   public CompletableFuture<JsonNode> createAsync(Map<String, ?> attrs) {
     return asyncCall(() -> httpPostAsync("/conversations", attributes(attrs), "conversation"));
+  }
+
+  public JsonNode convertToTicket(Object conversationId, Map<String, ?> attrs) {
+    return httpPost(
+        path("conversations", requireId(conversationId, "conversation_id"), "convert"),
+        attributes(attrs),
+        "ticket");
+  }
+
+  public CompletableFuture<JsonNode> convertToTicketAsync(
+      Object conversationId, Map<String, ?> attrs) {
+    return asyncCall(() -> httpPostAsync(
+        path("conversations", requireId(conversationId, "conversation_id"), "convert"),
+        attributes(attrs),
+        "ticket"));
   }
 
   public JsonNode update(Object id, Map<String, ?> attrs) {
