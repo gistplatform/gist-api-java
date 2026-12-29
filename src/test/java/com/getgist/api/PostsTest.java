@@ -381,7 +381,7 @@ class PostsTest {
     assertGetRequests(path, TestSupport.TOKEN, 2);
     for (LoggedRequest request : server.findAll(getRequestedFor(urlEqualTo(path)))) {
       assertTrue(
-          request.getHeader("User-Agent").startsWith("gist-api-java/1.0.0 java/"),
+          request.getHeader("User-Agent").startsWith("gist-api-java/1.1.0 java/"),
           request.getHeader("User-Agent"));
     }
     server.verify(0, postRequestedFor(anyUrl()));

@@ -705,7 +705,7 @@ class NewsItemsTest {
       assertEquals("application/json", request.getHeader("Content-Type"));
       assertEquals("application/json", request.getHeader("Accept"));
       assertTrue(
-          request.getHeader("User-Agent").startsWith("gist-api-java/1.0.0 java/"),
+          request.getHeader("User-Agent").startsWith("gist-api-java/1.1.0 java/"),
           request.getHeader("User-Agent"));
       assertEquals(payload, request.getBodyAsString());
     }

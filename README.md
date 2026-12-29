@@ -6,13 +6,13 @@ Resource methods return Jackson `JsonNode` values: the API's JSON with its outer
 
 ## Installation
 
-The coordinates for 1.0.0 are `com.getgist:gist-api:1.0.0` (package `com.getgist.api`). If this version is unavailable on Maven Central, build and install it from a checkout:
+The coordinates for 1.1.0 are `com.getgist:gist-api:1.1.0` (package `com.getgist.api`). If this version is unavailable on Maven Central, build and install it from a checkout:
 
 ```sh
 mvn clean install
 ```
 
-After the local install, consumers can resolve `1.0.0` from the local Maven repository. Publication steps are in [RELEASING.md](RELEASING.md).
+After the local install, consumers can resolve `1.1.0` from the local Maven repository. Publication steps are in [RELEASING.md](RELEASING.md).
 
 Maven:
 
@@ -20,14 +20,14 @@ Maven:
 <dependency>
   <groupId>com.getgist</groupId>
   <artifactId>gist-api</artifactId>
-  <version>1.0.0</version>
+  <version>1.1.0</version>
 </dependency>
 ```
 
 Gradle:
 
 ```groovy
-implementation("com.getgist:gist-api:1.0.0")
+implementation("com.getgist:gist-api:1.1.0")
 ```
 
 Java 11 or later is required. The two direct runtime dependencies are Apache HttpClient 5 (`httpclient5`) and Jackson 2 Databind; Maven and Gradle resolve them transitively.
@@ -1285,7 +1285,7 @@ One `GistClient` can be shared across threads. Resource readers are cached and h
 
 ## Java versions
 
-Requires Java 11 or later. The build compiles with Maven's `maven.compiler.release=11`; the SDK sends `User-Agent: gist-api-java/1.0.0 java/<runtime version>` (version injected from the build). Response parsing uses Jackson’s default stream constraints, including its limit of 20 million characters per JSON string in the declared dependency version. Runtime dependencies are Jackson 2 Databind 2.17.2 and Apache HttpClient 5.7.
+Requires Java 11 or later. The build compiles with Maven's `maven.compiler.release=11`; the SDK sends `User-Agent: gist-api-java/1.1.0 java/<runtime version>` (version injected from the build). Response parsing uses Jackson’s default stream constraints, including its limit of 20 million characters per JSON string in the declared dependency version. Runtime dependencies are Jackson 2 Databind 2.17.2 and Apache HttpClient 5.7.
 
 ## Development
 

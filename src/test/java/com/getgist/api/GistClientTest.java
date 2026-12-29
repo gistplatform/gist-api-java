@@ -383,7 +383,7 @@ class GistClientTest {
       assertEquals("application/json", request.getHeader("Accept"));
       assertEquals("Bearer tok", request.getHeader("Authorization"));
       assertTrue(
-          request.getHeader("User-Agent").startsWith("gist-api-java/1.0.0 java/"),
+          request.getHeader("User-Agent").startsWith("gist-api-java/1.1.0 java/"),
           request.getHeader("User-Agent"));
       assertFalse(request.containsHeader("Content-Type"));
     }

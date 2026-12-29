@@ -41,9 +41,9 @@ scripts/parity ../docs/sdk/contract.md
 Inspect the three JARs before release if needed:
 
 ```bash
-jar tf target/gist-api-1.0.0.jar
-jar tf target/gist-api-1.0.0-sources.jar
-jar tf target/gist-api-1.0.0-javadoc.jar
+jar tf target/gist-api-1.1.0.jar
+jar tf target/gist-api-1.1.0-sources.jar
+jar tf target/gist-api-1.1.0-javadoc.jar
 ```
 
 The main JAR contains only `com/getgist/api` classes and the version resource plus `META-INF` metadata and documentation copies; it contains no tests, fixtures, smoke/parity runners, scripts, or shaded dependencies.
