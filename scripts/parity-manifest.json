@@ -1,5 +1,5 @@
 {
-  "contract_sha256": "4235f3fe55fd1642b9195b6f9ca94f13ef6889f658a8aaf50bf50183d2c8d22b",
+  "contract_sha256": "abd1292dc15e9b57b6077a3aa34db751badd12b581e341082961e81705b13872",
   "operations": [
     "client.token_info",
     "contacts.list",
@@ -130,7 +130,12 @@
     "ecommerce.categories.create",
     "ecommerce.categories.update",
     "ecommerce.carts.create",
-    "ecommerce.carts.delete"
+    "ecommerce.carts.delete",
+    "article_redirects.list",
+    "article_redirects.find",
+    "article_redirects.create",
+    "article_redirects.update",
+    "article_redirects.delete"
   ],
   "cases": [
     "CORE-001",
@@ -574,7 +579,17 @@
     "RES-307",
     "RES-308",
     "RES-309",
-    "RES-310"
+    "RES-310",
+    "RES-311",
+    "RES-312",
+    "RES-313",
+    "RES-314",
+    "RES-315",
+    "RES-316",
+    "RES-317",
+    "RES-318",
+    "RES-319",
+    "RES-320"
   ],
   "operation_tests": {
     "client.token_info": [
@@ -966,6 +981,21 @@
     ],
     "ecommerce.carts.delete": [
       "EcommerceCartsTest::deleteDeletesCustomerCartWithBodylessRequest"
+    ],
+    "article_redirects.list": [
+      "ArticleRedirectsTest::listRequestsQueryParamsAndReturnsPage"
+    ],
+    "article_redirects.find": [
+      "ArticleRedirectsTest::findFetchesRedirectAndUnwrapsEnvelope"
+    ],
+    "article_redirects.create": [
+      "ArticleRedirectsTest::createPostsAttributesAndUnwrapsEnvelope"
+    ],
+    "article_redirects.update": [
+      "ArticleRedirectsTest::updatePatchesDestinationAndUnwrapsEnvelope"
+    ],
+    "article_redirects.delete": [
+      "ArticleRedirectsTest::deleteSendsBodylessDeleteAndReturnsWholeBody"
     ]
   }
 }

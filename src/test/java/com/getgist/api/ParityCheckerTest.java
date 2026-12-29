@@ -71,6 +71,10 @@ class ParityCheckerTest {
     assertOperation(discovery, "contacts.list", "com.getgist.api.Contacts", "list", 2);
     assertOperation(discovery, "conversations.search", "com.getgist.api.Conversations", "search", 4);
     assertOperation(discovery, "assets.upload", "com.getgist.api.Assets", "upload", 3);
+    assertOperation(
+        discovery, "article_redirects.list", "com.getgist.api.ArticleRedirects", "list", 2);
+    assertOperation(
+        discovery, "article_redirects.delete", "com.getgist.api.ArticleRedirects", "delete", 1);
     assertOperation(discovery, "contact_notes.list", "com.getgist.api.Notes", "list", 2);
     assertOperation(discovery, "company_notes.list", "com.getgist.api.Notes", "list", 2);
     assertOperation(
@@ -97,7 +101,7 @@ class ParityCheckerTest {
     String report = result.render();
     assertTrue(report.contains("PARITY OK"), report);
     assertTrue(
-        report.contains("SUMMARY: operations=130/130 sync, 130/130 async; cases=442/442"),
+        report.contains("SUMMARY: operations=135/135 sync, 135/135 async; cases=452/452"),
         report);
     assertTrue(report.contains("contacts.list | class=com.getgist.api.Contacts"), report);
     assertTrue(report.contains("CORE-001 | tests=case_CORE_001()"), report);
@@ -168,6 +172,52 @@ class ParityCheckerTest {
             incompleteExecuted,
             null);
     assertTrue(missingManifestCase.render().contains("RES-310"), missingManifestCase.render());
+  }
+
+  @Test
+  void explicitCaseInventoryRejectsMissingNewSliceAndArbitraryReplacement() throws Exception {
+    ObjectNode manifest = loadManifestNode();
+    ArrayNode cases = (ArrayNode) manifest.get("cases");
+    for (int i = cases.size() - 1; i >= 0; i--) {
+      if ("RES-320".equals(cases.get(i).asText())) {
+        cases.remove(i);
+      }
+    }
+    Path missingSliceManifest = tempDir.resolve("missing-slice-manifest.json");
+    Path missingSliceExecuted = tempDir.resolve("missing-slice-executed.json");
+    writeJson(missingSliceManifest, manifest);
+    writeJson(missingSliceExecuted, validExecuted(manifest));
+    ParityChecker.Result missingSlice =
+        ParityChecker.check(
+            projectRoot(),
+            projectRoot().resolve("target").resolve("classes"),
+            missingSliceManifest,
+            missingSliceExecuted,
+            null);
+    assertFalse(missingSlice.ok, missingSlice.render());
+    assertTrue(missingSlice.render().contains("missing cases: RES-320"), missingSlice.render());
+
+    ObjectNode replaced = loadManifestNode();
+    ArrayNode replacedCases = (ArrayNode) replaced.get("cases");
+    for (int i = replacedCases.size() - 1; i >= 0; i--) {
+      if ("RES-320".equals(replacedCases.get(i).asText())) {
+        replacedCases.set(i, "RES-321");
+      }
+    }
+    Path replacedManifest = tempDir.resolve("replaced-slice-manifest.json");
+    Path replacedExecuted = tempDir.resolve("replaced-slice-executed.json");
+    writeJson(replacedManifest, replaced);
+    writeJson(replacedExecuted, validExecuted(replaced));
+    ParityChecker.Result replacedResult =
+        ParityChecker.check(
+            projectRoot(),
+            projectRoot().resolve("target").resolve("classes"),
+            replacedManifest,
+            replacedExecuted,
+            null);
+    assertFalse(replacedResult.ok, replacedResult.render());
+    assertTrue(replacedResult.render().contains("RES-320"), replacedResult.render());
+    assertTrue(replacedResult.render().contains("unexpected cases: RES-321"), replacedResult.render());
   }
 
   @Test
@@ -323,6 +373,27 @@ class ParityCheckerTest {
             mismatchClasses, Collections.singletonList("contacts.list"));
     assertTrue(mismatch.render().contains("contacts.list"), mismatch.render());
     assertTrue(mismatch.render().contains("overload parity mismatch"), mismatch.render());
+
+    String redirectsClient =
+        "package com.getgist.api; public class GistClient {"
+            + " public ArticleRedirects articleRedirects() { return null; } }";
+    String syncOnlyRedirects =
+        "package com.getgist.api; public class ArticleRedirects {"
+            + " public Object list() { return null; } }";
+    Path redirectClasses =
+        compileFixture(
+            tempDir.resolve("missing-redirect-async"),
+            mapOf(
+                "GistClient", redirectsClient,
+                "ArticleRedirects", syncOnlyRedirects));
+    ParityChecker.DiscoveryResult missingRedirectAsync =
+        ParityChecker.discoverOperations(
+            redirectClasses, Collections.singletonList("article_redirects.list"));
+    assertTrue(
+        missingRedirectAsync.render().contains("article_redirects.list"),
+        missingRedirectAsync.render());
+    assertTrue(
+        missingRedirectAsync.render().contains("listAsync"), missingRedirectAsync.render());
   }
 
   @Test

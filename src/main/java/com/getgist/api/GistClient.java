@@ -33,6 +33,7 @@ public final class GistClient implements AutoCloseable {
   private final Deals deals;
   private final Articles articles;
   private final Collections collections;
+  private final ArticleRedirects articleRedirects;
   private final Assets assets;
   private final NewsCenters newsCenters;
   private final NewsItems newsItems;
@@ -60,6 +61,7 @@ public final class GistClient implements AutoCloseable {
     this.deals = new Deals(transport);
     this.articles = new Articles(transport);
     this.collections = new Collections(transport);
+    this.articleRedirects = new ArticleRedirects(transport);
     this.assets = new Assets(transport);
     this.newsCenters = new NewsCenters(transport);
     this.newsItems = new NewsItems(transport);
@@ -144,6 +146,10 @@ public final class GistClient implements AutoCloseable {
 
   public Collections collections() {
     return collections;
+  }
+
+  public ArticleRedirects articleRedirects() {
+    return articleRedirects;
   }
 
   public Assets assets() {

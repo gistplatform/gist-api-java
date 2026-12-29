@@ -1,6 +1,6 @@
 # gist-api-java
 
-A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles and collections, news, file uploads and ecommerce.
+A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections and article redirects, news, file uploads and ecommerce.
 
 Resource methods return Jackson `JsonNode` values: the API's JSON with its outer wrapper removed where the resource method identifies one. List methods return a `Page` (see [Pagination](#pagination)). Every synchronous operation has a `CompletableFuture` counterpart with an `Async` suffix. Attributes and filters are passed as `Map<String, ?>` with literal API field names; caller input is never mutated.
 
@@ -137,7 +137,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `tags` | Yes |
 | `teams`, `teammates` | Yes |
 | `client.tokenInfo` | Yes, with any valid token |
-| Subscription types, segments, forms, campaigns, companies, company properties, notes, pipelines, stages, deals, articles, collections, assets, news and ecommerce | No: API key only |
+| Subscription types, segments, forms, campaigns, companies, company properties, notes, pipelines, stages, deals, articles, collections, article redirects, assets, news and ecommerce | No: API key only |
 
 The API rate limit is 100 requests per 10 seconds per workspace. Requests over the limit return `429` (`RateLimitError`); the client retries them as described under [Retries](#retries).
 
@@ -518,6 +518,31 @@ Article and collection IDs are their `slug_id` strings. Article write bodies use
 - The page links of `articles.search` drop `search_text` and other unlisted filters, so `nextPage()` and `autoPagingIterable()` return unfiltered results. Pass `page` yourself on each `articles.search` call together with the original `search_text` (for example `Map.of("search_text", "refund", "page", 2)`).
 - `collections.update` currently returns HTTP 500 (`ServerError`) until convertfox-external-api#97 is fixed; the smoke script skips it.
 
+## Article redirects
+
+```java
+// List redirects (filters: locale, q, page, per_page up to 100)
+Page redirects = client.articleRedirects().list(Map.of(
+    "locale", "en", "q", "old", "page", 1, "per_page", 25));
+redirects.forEach(redirect -> System.out.println(redirect.path("from_url").asText()));
+
+// Find, create, update and delete
+client.articleRedirects().find(8);
+client.articleRedirects().create(Map.of(
+    "from_url", "/article/42-old.md?ref=email",
+    "locale", "en",
+    "target_type", "article",
+    "target_id", 71,
+    "anchor", "#tags"));
+// PATCH replaces the destination; omitting anchor clears it
+client.articleRedirects().update(8, Map.of(
+    "target_type", "collection",
+    "target_id", 99));
+JsonNode deletedRedirect = client.articleRedirects().delete(8); // whole body: {id, deleted}
+```
+
+These endpoints require a workspace API key; OAuth tokens are rejected. Read-only keys can list and find redirects but cannot create, update or delete them. `update` accepts only destination fields (`target_type`, `target_id`, `anchor`), and `delete` returns the whole `{"id", "deleted"}` body rather than a wrapped redirect. Every call has an `Async` counterpart returning `CompletableFuture`.
+
 ## Assets
 
 ```java
@@ -794,7 +819,7 @@ From the SDK checkout, with a JDK 11+ and Maven on `PATH`:
 mvn clean verify
 ```
 
-This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 130 operations in both synchronous and `Async` form and 442 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
+This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 135 operations in both synchronous and `Async` form and 452 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
 
 ```sh
 scripts/parity

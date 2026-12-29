@@ -29,8 +29,12 @@ import java.util.regex.Pattern;
  * the compiled SDK classes and target/executed-cases.json produced by ExecutedCaseTracker.
  */
 final class ParityChecker {
-  static final int OPERATION_COUNT = 130;
-  static final int CASE_COUNT = 442;
+  static final int OPERATION_COUNT = 135;
+  static final int CASE_COUNT = 452;
+  private static final List<CaseSlice> CASE_SLICES = Collections.unmodifiableList(Arrays.asList(
+      new CaseSlice("CORE", 1, 132),
+      new CaseSlice("RES", 1, 310),
+      new CaseSlice("RES", 311, 320)));
   private static final String GIST_CLIENT = "com/getgist/api/GistClient";
   private static final String ECOMMERCE = "com/getgist/api/Ecommerce";
   private static final String RESOURCE = "com/getgist/api/Resource";
@@ -125,13 +129,21 @@ final class ParityChecker {
 
   static List<String> expectedCases() {
     List<String> expected = new ArrayList<>(CASE_COUNT);
-    for (int i = 1; i <= 132; i++) {
-      expected.add(String.format("CORE-%03d", i));
-    }
-    for (int i = 1; i <= 310; i++) {
-      expected.add(String.format("RES-%03d", i));
+    for (CaseSlice slice : CASE_SLICES) {
+      for (int i = slice.first; i <= slice.last; i++) {
+        expected.add(String.format("%s-%03d", slice.prefix, i));
+      }
     }
     return expected;
+  }
+
+  private static String describeCaseSlices() {
+    List<String> parts = new ArrayList<>();
+    for (CaseSlice slice : CASE_SLICES) {
+      parts.add(String.format(
+          "%s-%03d..%s-%03d", slice.prefix, slice.first, slice.prefix, slice.last));
+    }
+    return String.join(" then ", parts);
   }
 
   private static List<String> validateManifestCompleteness(Manifest manifest) {
@@ -167,10 +179,21 @@ final class ParityChecker {
       errors.add("invalid manifest: unexpected cases: " + String.join(", ", extra));
     }
     if (missing.isEmpty() && extra.isEmpty() && !manifest.cases.equals(expected)) {
-      errors.add(
-          "invalid manifest: case order differs from CORE-001..CORE-132 then RES-001..RES-310");
+      errors.add("invalid manifest: case order differs from " + describeCaseSlices());
     }
     return errors;
+  }
+
+  private static final class CaseSlice {
+    final String prefix;
+    final int first;
+    final int last;
+
+    CaseSlice(String prefix, int first, int last) {
+      this.prefix = prefix;
+      this.first = first;
+      this.last = last;
+    }
   }
 
   static List<String> compareContract(Manifest manifest, Contract contract) {
