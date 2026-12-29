@@ -1,6 +1,6 @@
 # gist-api-java
 
-A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents and article redirects, news, file uploads and ecommerce.
+A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents, article redirects, ticket types, ticket states and tickets, news, file uploads and ecommerce.
 
 Resource methods return Jackson `JsonNode` values: the API's JSON with its outer wrapper removed where the resource method identifies one. List methods return a `Page` (see [Pagination](#pagination)). Every synchronous operation has a `CompletableFuture` counterpart with an `Async` suffix. Attributes and filters are passed as `Map<String, ?>` with literal API field names; caller input is never mutated.
 
@@ -136,6 +136,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `events.track` | No: API key only |
 | `tags` | Yes |
 | `teams`, `teammates` | Yes |
+| `ticketTypes`, `ticketStates`, `tickets` | Yes with `read_tickets` scope |
 | `client.tokenInfo` | Yes, with any valid token |
 | Subscription types, segments, forms, campaigns, companies, company properties, notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news and ecommerce | No: API key only |
 
@@ -560,6 +561,32 @@ JsonNode deletedRedirect = client.articleRedirects().delete(8); // whole body: {
 
 These endpoints require a workspace API key; OAuth tokens are rejected. Read-only keys can list and find redirects but cannot create, update or delete them. `update` accepts only destination fields (`target_type`, `target_id`, `anchor`), and `delete` returns the whole `{"id", "deleted"}` body rather than a wrapped redirect. Every call has an `Async` counterpart returning `CompletableFuture`.
 
+## Tickets
+
+```java
+// Ticket types: single page, active by default; archived=true selects archived only
+Page ticketTypes = client.ticketTypes().list();
+Page archivedTypes = client.ticketTypes().list(Map.of("archived", true));
+JsonNode ticketType = client.ticketTypes().find(7);
+JsonNode archivedType = client.ticketTypes().find(7, Map.of("archived", true));
+
+// Ticket states: single page and includes archived states
+Page ticketStates = client.ticketStates().list();
+
+// Tickets: kind, page/per_page (max 150), sort or order_by, order, starting_after
+Page tickets = client.tickets().list(Map.of(
+    "kind", "internal", "page", 2, "per_page", 50,
+    "order_by", "updated_at", "order", "desc"));
+Page cursorTickets = client.tickets().list(Map.of(
+    "kind", "internal",
+    "order_by", "updated_at",
+    "order", "asc",
+    "starting_after", "opaque-cursor.1735000001000000"));
+JsonNode ticket = client.tickets().find(7);
+```
+
+`ticketTypes.list` and `ticketStates.list` return a `Page` for one response with empty metadata and no next page; `ticketStates.list` includes archived states. `archived` is sent literally, so only `archived: true` selects archived ticket types; an archived type returns `404` on `find(7)` unless `archived: true` is passed. `tickets.list` reads `tickets` records and `pages` metadata; an empty `{"tickets":{}}` result is an empty `Page`, and invalid paging or filters are server errors (`BadRequestError`). `nextPage()`/`nextPageAsync()` and `autoPagingIterable()` follow the server's `next` link preserving filters, sort and the opaque `starting_after` cursor, including the ascending `updated_at` `.bound` suffix. `tickets.find` unwraps the `ticket` envelope and preserves unknown fields; unavailable ticket workspaces or missing tickets raise `NotFoundError`. Ticket reads allow OAuth tokens with the `read_tickets` scope as well as API keys. Every call has an `Async` counterpart returning `CompletableFuture`.
+
 ## Assets
 
 ```java
@@ -836,7 +863,7 @@ From the SDK checkout, with a JDK 11+ and Maven on `PATH`:
 mvn clean verify
 ```
 
-This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 139 operations in both synchronous and `Async` form and 460 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
+This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 144 operations in both synchronous and `Async` form and 470 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
 
 ```sh
 scripts/parity

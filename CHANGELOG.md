@@ -4,6 +4,7 @@
 
 - Manage article redirects with synchronous and asynchronous list, find, create, update and delete methods.
 - Read and update collection and Help Center home contents with synchronous and asynchronous methods.
+- Discover ticket types and states and retrieve tickets with synchronous and asynchronous methods.
 
 ## 1.0.0 (2026-12-19)
 

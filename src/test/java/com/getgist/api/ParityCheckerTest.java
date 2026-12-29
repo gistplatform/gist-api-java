@@ -84,6 +84,11 @@ class ParityCheckerTest {
     assertOperation(
         discovery, "help_center.update_contents", "com.getgist.api.HelpCenter",
         "updateContents", 1);
+    assertOperation(discovery, "ticket_types.list", "com.getgist.api.TicketTypes", "list", 2);
+    assertOperation(discovery, "ticket_types.find", "com.getgist.api.TicketTypes", "find", 2);
+    assertOperation(discovery, "ticket_states.list", "com.getgist.api.TicketStates", "list", 1);
+    assertOperation(discovery, "tickets.list", "com.getgist.api.Tickets", "list", 2);
+    assertOperation(discovery, "tickets.find", "com.getgist.api.Tickets", "find", 1);
     assertOperation(discovery, "contact_notes.list", "com.getgist.api.Notes", "list", 2);
     assertOperation(discovery, "company_notes.list", "com.getgist.api.Notes", "list", 2);
     assertOperation(
@@ -110,7 +115,7 @@ class ParityCheckerTest {
     String report = result.render();
     assertTrue(report.contains("PARITY OK"), report);
     assertTrue(
-        report.contains("SUMMARY: operations=139/139 sync, 139/139 async; cases=460/460"),
+        report.contains("SUMMARY: operations=144/144 sync, 144/144 async; cases=470/470"),
         report);
     assertTrue(report.contains("contacts.list | class=com.getgist.api.Contacts"), report);
     assertTrue(report.contains("CORE-001 | tests=case_CORE_001()"), report);
@@ -185,7 +190,7 @@ class ParityCheckerTest {
 
   @Test
   void explicitCaseInventoryRejectsMissingNewSliceAndArbitraryReplacement() throws Exception {
-    for (String missingCase : new String[] {"RES-320", "RES-328"}) {
+    for (String missingCase : new String[] {"RES-320", "RES-328", "RES-338"}) {
       ObjectNode manifest = loadManifestNode();
       ArrayNode cases = (ArrayNode) manifest.get("cases");
       for (int i = cases.size() - 1; i >= 0; i--) {
@@ -214,7 +219,7 @@ class ParityCheckerTest {
     ArrayNode replacedCases = (ArrayNode) replaced.get("cases");
     for (int i = replacedCases.size() - 1; i >= 0; i--) {
       if ("RES-320".equals(replacedCases.get(i).asText())) {
-        replacedCases.set(i, "RES-329");
+        replacedCases.set(i, "RES-339");
       }
     }
     Path replacedManifest = tempDir.resolve("replaced-slice-manifest.json");
@@ -230,7 +235,7 @@ class ParityCheckerTest {
             null);
     assertFalse(replacedResult.ok, replacedResult.render());
     assertTrue(replacedResult.render().contains("RES-320"), replacedResult.render());
-    assertTrue(replacedResult.render().contains("unexpected cases: RES-329"), replacedResult.render());
+    assertTrue(replacedResult.render().contains("unexpected cases: RES-339"), replacedResult.render());
   }
 
   @Test
@@ -451,6 +456,46 @@ class ParityCheckerTest {
     assertTrue(
         mismatchedContents.render().contains("overload parity mismatch"),
         mismatchedContents.render());
+
+    String ticketTypesClient =
+        "package com.getgist.api; public class GistClient {"
+            + " public TicketTypes ticketTypes() { return null; } }";
+    String syncOnlyTicketTypes =
+        "package com.getgist.api; public class TicketTypes {"
+            + " public Object list() { return null; } }";
+    Path ticketTypesClasses =
+        compileFixture(
+            tempDir.resolve("missing-ticket-types-async"),
+            mapOf("GistClient", ticketTypesClient, "TicketTypes", syncOnlyTicketTypes));
+    ParityChecker.DiscoveryResult missingTicketTypesAsync =
+        ParityChecker.discoverOperations(
+            ticketTypesClasses, Collections.singletonList("ticket_types.list"));
+    assertTrue(
+        missingTicketTypesAsync.render().contains("ticket_types.list"),
+        missingTicketTypesAsync.render());
+    assertTrue(
+        missingTicketTypesAsync.render().contains("listAsync"),
+        missingTicketTypesAsync.render());
+
+    String mismatchedTicketTypes =
+        "package com.getgist.api; public class TicketTypes {"
+            + " public Object find(Object id) { return null; }"
+            + " public Object find(Object id, java.util.Map<String, ?> query) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> findAsync("
+            + "Object id) { return null; } }";
+    Path ticketTypesMismatchClasses =
+        compileFixture(
+            tempDir.resolve("mismatched-ticket-types-find"),
+            mapOf("GistClient", ticketTypesClient, "TicketTypes", mismatchedTicketTypes));
+    ParityChecker.DiscoveryResult mismatchedTicketTypesFind =
+        ParityChecker.discoverOperations(
+            ticketTypesMismatchClasses, Collections.singletonList("ticket_types.find"));
+    assertTrue(
+        mismatchedTicketTypesFind.render().contains("ticket_types.find"),
+        mismatchedTicketTypesFind.render());
+    assertTrue(
+        mismatchedTicketTypesFind.render().contains("overload parity mismatch"),
+        mismatchedTicketTypesFind.render());
   }
 
   @Test

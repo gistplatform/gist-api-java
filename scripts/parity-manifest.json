@@ -1,5 +1,5 @@
 {
-  "contract_sha256": "9eb8cb94b912ad26e63c34027f13aa2a8eb418a05ff202ed81c2642ec910a036",
+  "contract_sha256": "985c59c9246fd58c3d9a2cd66b91c149867d97f3aba7258997c34361faa9a027",
   "operations": [
     "client.token_info",
     "contacts.list",
@@ -139,7 +139,12 @@
     "collections.contents",
     "collections.update_contents",
     "help_center.contents",
-    "help_center.update_contents"
+    "help_center.update_contents",
+    "ticket_types.list",
+    "ticket_types.find",
+    "ticket_states.list",
+    "tickets.list",
+    "tickets.find"
   ],
   "cases": [
     "CORE-001",
@@ -601,7 +606,17 @@
     "RES-325",
     "RES-326",
     "RES-327",
-    "RES-328"
+    "RES-328",
+    "RES-329",
+    "RES-330",
+    "RES-331",
+    "RES-332",
+    "RES-333",
+    "RES-334",
+    "RES-335",
+    "RES-336",
+    "RES-337",
+    "RES-338"
   ],
   "operation_tests": {
     "client.token_info": [
@@ -1020,6 +1035,21 @@
     ],
     "help_center.update_contents": [
       "HelpCenterTest::updateContentsPatchesJsonAndReturnsWholeSuccessBody"
+    ],
+    "ticket_types.list": [
+      "TicketTypesTest::listRequestsActiveTicketTypesAndReturnsSinglePageList"
+    ],
+    "ticket_types.find": [
+      "TicketTypesTest::findFetchesTicketTypeAndUnwrapsTicketTypeEnvelope"
+    ],
+    "ticket_states.list": [
+      "TicketStatesTest::listRequestsTicketStatesAndReturnsSinglePageList"
+    ],
+    "tickets.list": [
+      "TicketsTest::listFiltersByKindAndReturnsTicketsList"
+    ],
+    "tickets.find": [
+      "TicketsTest::findFetchesTicketAndUnwrapsTicketEnvelope"
     ]
   }
 }

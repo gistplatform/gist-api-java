@@ -53,6 +53,14 @@ public final class ConsumerCheck {
         respond(exchange, 404, "{\"errors\":[\"unexpected query\"]}");
       }
     });
+    server.createContext("/ticket_types", exchange -> respond(exchange, 200,
+        "{\"ticket_types\":[{\"id\":7,\"name\":\"Refund request\"}]}"));
+    server.createContext("/ticket_states", exchange -> respond(exchange, 200,
+        "{\"ticket_states\":[{\"id\":3,\"category\":\"submitted\"}]}"));
+    server.createContext("/tickets/7", exchange -> respond(exchange, 200,
+        "{\"ticket\":{\"id\":7,\"number\":42}}"));
+    server.createContext("/tickets", exchange -> respond(exchange, 200,
+        "{\"tickets\":[{\"id\":7}],\"pages\":{}}"));
     server.start();
     try {
       String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
@@ -90,9 +98,28 @@ public final class ConsumerCheck {
             "lazy traversal returned " + lazyIds);
         check(pageTwoGets.get() == 1,
             "lazy traversal fetched page two " + pageTwoGets.get() + " times, expected once");
+
+        Page ticketTypes = client.ticketTypes().list();
+        check(ticketTypes.size() == 1 && ticketTypes.get(0).get("id").asInt() == 7,
+            "ticketTypes.list returned " + ticketTypes.records());
+        Page ticketTypesAsync = client.ticketTypes().listAsync().get(5, TimeUnit.SECONDS);
+        check(ticketTypesAsync.size() == 1 && ticketTypesAsync.get(0).get("id").asInt() == 7,
+            "ticketTypes.listAsync returned " + ticketTypesAsync.records());
+        Page ticketStates = client.ticketStates().list();
+        check(ticketStates.size() == 1 && ticketStates.get(0).get("id").asInt() == 3,
+            "ticketStates.list returned " + ticketStates.records());
+        JsonNode ticket = client.tickets().find(7);
+        check(ticket.get("id").asInt() == 7 && ticket.get("number").asInt() == 42,
+            "tickets.find returned " + ticket);
+        JsonNode ticketAsync = client.tickets().findAsync(7).get(5, TimeUnit.SECONDS);
+        check(ticketAsync.get("id").asInt() == 7 && ticketAsync.get("number").asInt() == 42,
+            "tickets.findAsync returned " + ticketAsync);
+        Page tickets = client.tickets().list();
+        check(tickets.size() == 1 && tickets.get(0).get("id").asInt() == 7,
+            "tickets.list returned " + tickets.records());
       }
-      System.out.println("CONSUMER CHECK OK: id=123 sync/async, lazy page two fetched once, java="
-          + System.getProperty("java.version"));
+      System.out.println("CONSUMER CHECK OK: id=123 sync/async, ticket reads sync/async, "
+          + "lazy page two fetched once, java=" + System.getProperty("java.version"));
     } finally {
       server.stop(0);
     }
