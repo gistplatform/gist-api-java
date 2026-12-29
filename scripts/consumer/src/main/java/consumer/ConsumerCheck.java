@@ -30,6 +30,15 @@ public final class ConsumerCheck {
     AtomicInteger contactGets = new AtomicInteger();
     AtomicInteger pageOneGets = new AtomicInteger();
     AtomicInteger pageTwoGets = new AtomicInteger();
+    AtomicInteger articleRedirectLists = new AtomicInteger();
+    AtomicInteger articleRedirectFinds = new AtomicInteger();
+    AtomicInteger articleRedirectCreates = new AtomicInteger();
+    AtomicInteger articleRedirectUpdates = new AtomicInteger();
+    AtomicInteger articleRedirectDeletes = new AtomicInteger();
+    AtomicInteger collectionContentsReads = new AtomicInteger();
+    AtomicInteger collectionContentsUpdates = new AtomicInteger();
+    AtomicInteger helpCenterContentsReads = new AtomicInteger();
+    AtomicInteger helpCenterContentsUpdates = new AtomicInteger();
     AtomicInteger ticketSearches = new AtomicInteger();
     AtomicInteger ticketCreates = new AtomicInteger();
     AtomicInteger ticketUpdates = new AtomicInteger();
@@ -187,6 +196,95 @@ public final class ConsumerCheck {
 
     HttpServer server = HttpServer.create(
         new InetSocketAddress("127.0.0.1", 0), 0);
+    server.createContext("/article_redirects", exchange -> {
+      String method = exchange.getRequestMethod();
+      String path = exchange.getRequestURI().getPath();
+      String query = exchange.getRequestURI().getRawQuery();
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("GET".equals(method) && "/article_redirects".equals(path)
+          && "page=2&per_page=10".equals(query)) {
+        articleRedirectLists.incrementAndGet();
+        respond(exchange, 200,
+            "{\"redirects\":[{\"id\":8,\"source_id\":42}],\"total_count\":1,"
+                + "\"page\":{}}");
+      } else if ("GET".equals(method) && "/article_redirects/8".equals(path)
+          && query == null) {
+        articleRedirectFinds.incrementAndGet();
+        respond(exchange, 200,
+            "{\"redirect\":{\"id\":8,\"source_id\":42,\"target_type\":\"article\","
+                + "\"target_id\":71}}");
+      } else if ("POST".equals(method) && "/article_redirects".equals(path)
+          && query == null
+          && ("{\"from_url\":\"/article/42-old.md?ref=email\",\"locale\":\"en\","
+              + "\"target_type\":\"article\",\"target_id\":71,"
+              + "\"anchor\":\"#tags\"}").equals(body)) {
+        articleRedirectCreates.incrementAndGet();
+        respond(exchange, 200,
+            "{\"redirect\":{\"id\":8,\"source_id\":42,\"target_type\":\"article\","
+                + "\"target_id\":71,\"anchor\":\"#tags\"}}");
+      } else if ("PATCH".equals(method) && "/article_redirects/8".equals(path)
+          && query == null
+          && "{\"target_type\":\"collection\",\"target_id\":99}".equals(body)) {
+        articleRedirectUpdates.incrementAndGet();
+        respond(exchange, 200,
+            "{\"redirect\":{\"id\":8,\"target_type\":\"collection\","
+                + "\"target_id\":99,\"anchor\":null}}");
+      } else if ("DELETE".equals(method) && "/article_redirects/8".equals(path)
+          && query == null && body.isEmpty()
+          && exchange.getRequestHeaders().getFirst("Content-Type") == null) {
+        articleRedirectDeletes.incrementAndGet();
+        respond(exchange, 200, "{\"id\":8,\"deleted\":true}");
+      } else {
+        respond(exchange, 404,
+            "{\"errors\":[\"unexpected article redirect request\"]}");
+      }
+    });
+    server.createContext("/collections/42/contents", exchange -> {
+      String method = exchange.getRequestMethod();
+      String path = exchange.getRequestURI().getPath();
+      String query = exchange.getRequestURI().getRawQuery();
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("GET".equals(method) && "/collections/42/contents".equals(path)
+          && "language=en&page=1&per_page=20".equals(query)) {
+        collectionContentsReads.incrementAndGet();
+        respond(exchange, 200,
+            "{\"items\":[{\"type\":\"article\",\"id\":7,\"title\":\"Reset\","
+                + "\"language\":\"en\",\"status\":\"published\",\"position\":1},"
+                + "{\"type\":\"collection\",\"id\":8,\"name\":\"Guides\","
+                + "\"position\":2}],\"page\":{}}");
+      } else if ("PATCH".equals(method) && "/collections/42/contents".equals(path)
+          && query == null
+          && ("{\"move\":[\"article_7\",{\"type\":\"collection\",\"id\":8}],"
+              + "\"position\":1}").equals(body)) {
+        collectionContentsUpdates.incrementAndGet();
+        respond(exchange, 200, "{\"success\":true}");
+      } else {
+        respond(exchange, 404,
+            "{\"errors\":[\"unexpected collection contents request\"]}");
+      }
+    });
+    server.createContext("/help_center/contents", exchange -> {
+      String method = exchange.getRequestMethod();
+      String query = exchange.getRequestURI().getRawQuery();
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("GET".equals(method)
+          && "language=en&page=1&per_page=20".equals(query)) {
+        helpCenterContentsReads.incrementAndGet();
+        respond(exchange, 200,
+            "{\"items\":[{\"type\":\"collection\",\"id\":42,\"name\":\"Guides\","
+                + "\"position\":1}],\"page\":{}}");
+      } else if ("PATCH".equals(method) && query == null
+          && "{\"order\":[\"collection_42\",\"collection_57\"]}".equals(body)) {
+        helpCenterContentsUpdates.incrementAndGet();
+        respond(exchange, 200, "{\"success\":true}");
+      } else {
+        respond(exchange, 404,
+            "{\"errors\":[\"unexpected help center contents request\"]}");
+      }
+    });
     server.createContext("/contacts/123", exchange -> {
       contactGets.incrementAndGet();
       if (expectedAgent.equals(exchange.getRequestHeaders().getFirst("User-Agent"))) {
@@ -768,6 +866,8 @@ public final class ConsumerCheck {
     server.start();
     try {
       String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+      check(baseUrl.startsWith("http://127.0.0.1:"),
+          "consumer must use the loopback stub: " + baseUrl);
       try (GistClient client = GistClient.builder()
           .accessToken("consumer-token")
           .baseUrl(baseUrl)
@@ -802,6 +902,160 @@ public final class ConsumerCheck {
             "lazy traversal returned " + lazyIds);
         check(pageTwoGets.get() == 1,
             "lazy traversal fetched page two " + pageTwoGets.get() + " times, expected once");
+
+        Map<String, Object> redirectQuery = new LinkedHashMap<>();
+        redirectQuery.put("page", 2);
+        redirectQuery.put("per_page", 10);
+        Page redirects = client.articleRedirects().list(redirectQuery);
+        check(redirects.size() == 1
+                && redirects.get(0).path("id").asInt() == 8
+                && redirects.get(0).path("source_id").asInt() == 42,
+            "articleRedirects.list returned " + redirects.records());
+        Page redirectsAsync = client.articleRedirects().listAsync(redirectQuery)
+            .get(5, TimeUnit.SECONDS);
+        check(redirectsAsync.size() == 1
+                && redirectsAsync.get(0).path("id").asInt() == 8
+                && redirectsAsync.get(0).path("source_id").asInt() == 42,
+            "articleRedirects.listAsync returned " + redirectsAsync.records());
+        check(articleRedirectLists.get() == 2,
+            "expected two GET /article_redirects requests, got "
+                + articleRedirectLists.get());
+        JsonNode redirect = client.articleRedirects().find(8);
+        check(redirect.path("id").asInt() == 8
+                && "article".equals(redirect.path("target_type").asText())
+                && redirect.path("target_id").asInt() == 71
+                && !redirect.has("redirect"),
+            "articleRedirects.find returned " + redirect);
+        JsonNode redirectAsync = client.articleRedirects().findAsync(8)
+            .get(5, TimeUnit.SECONDS);
+        check(redirectAsync.path("id").asInt() == 8
+                && "article".equals(redirectAsync.path("target_type").asText())
+                && !redirectAsync.has("redirect"),
+            "articleRedirects.findAsync returned " + redirectAsync);
+        check(articleRedirectFinds.get() == 2,
+            "expected two GET /article_redirects/8 requests, got "
+                + articleRedirectFinds.get());
+        Map<String, Object> redirectCreate = new LinkedHashMap<>();
+        redirectCreate.put("from_url", "/article/42-old.md?ref=email");
+        redirectCreate.put("locale", "en");
+        redirectCreate.put("target_type", "article");
+        redirectCreate.put("target_id", 71);
+        redirectCreate.put("anchor", "#tags");
+        JsonNode createdRedirect = client.articleRedirects().create(redirectCreate);
+        check(createdRedirect.path("id").asInt() == 8
+                && createdRedirect.path("target_id").asInt() == 71
+                && !createdRedirect.has("redirect"),
+            "articleRedirects.create returned " + createdRedirect);
+        JsonNode createdRedirectAsync = client.articleRedirects().createAsync(redirectCreate)
+            .get(5, TimeUnit.SECONDS);
+        check(createdRedirectAsync.path("id").asInt() == 8
+                && createdRedirectAsync.path("target_id").asInt() == 71
+                && !createdRedirectAsync.has("redirect"),
+            "articleRedirects.createAsync returned " + createdRedirectAsync);
+        check(articleRedirectCreates.get() == 2,
+            "expected two POST /article_redirects requests, got "
+                + articleRedirectCreates.get());
+        Map<String, Object> redirectUpdate = new LinkedHashMap<>();
+        redirectUpdate.put("target_type", "collection");
+        redirectUpdate.put("target_id", 99);
+        JsonNode updatedRedirect = client.articleRedirects().update(8, redirectUpdate);
+        check(updatedRedirect.path("id").asInt() == 8
+                && "collection".equals(updatedRedirect.path("target_type").asText())
+                && updatedRedirect.path("target_id").asInt() == 99
+                && updatedRedirect.get("anchor").isNull(),
+            "articleRedirects.update returned " + updatedRedirect);
+        JsonNode updatedRedirectAsync = client.articleRedirects().updateAsync(8, redirectUpdate)
+            .get(5, TimeUnit.SECONDS);
+        check(updatedRedirectAsync.path("id").asInt() == 8
+                && "collection".equals(updatedRedirectAsync.path("target_type").asText())
+                && updatedRedirectAsync.get("anchor").isNull(),
+            "articleRedirects.updateAsync returned " + updatedRedirectAsync);
+        check(articleRedirectUpdates.get() == 2,
+            "expected two PATCH /article_redirects/8 requests, got "
+                + articleRedirectUpdates.get());
+        JsonNode deletedRedirect = client.articleRedirects().delete(8);
+        check(deletedRedirect.path("id").asInt() == 8
+                && deletedRedirect.path("deleted").asBoolean()
+                && deletedRedirect.size() == 2,
+            "articleRedirects.delete returned " + deletedRedirect);
+        JsonNode deletedRedirectAsync = client.articleRedirects().deleteAsync(8)
+            .get(5, TimeUnit.SECONDS);
+        check(deletedRedirectAsync.path("id").asInt() == 8
+                && deletedRedirectAsync.path("deleted").asBoolean()
+                && deletedRedirectAsync.size() == 2,
+            "articleRedirects.deleteAsync returned " + deletedRedirectAsync);
+        check(articleRedirectDeletes.get() == 2,
+            "expected two DELETE /article_redirects/8 requests, got "
+                + articleRedirectDeletes.get());
+
+        Map<String, Object> contentsQuery = new LinkedHashMap<>();
+        contentsQuery.put("language", "en");
+        contentsQuery.put("page", 1);
+        contentsQuery.put("per_page", 20);
+        Page collectionContents = client.collections().contents("42", contentsQuery);
+        check(collectionContents.size() == 2
+                && collectionContents.get(0).path("id").asInt() == 7
+                && "article".equals(collectionContents.get(0).path("type").asText())
+                && collectionContents.get(1).path("id").asInt() == 8
+                && !collectionContents.hasNextPage(),
+            "collections.contents returned " + collectionContents.records());
+        Page collectionContentsAsync = client.collections().contentsAsync("42", contentsQuery)
+            .get(5, TimeUnit.SECONDS);
+        check(collectionContentsAsync.size() == 2
+                && collectionContentsAsync.get(0).path("id").asInt() == 7
+                && collectionContentsAsync.get(1).path("id").asInt() == 8,
+            "collections.contentsAsync returned " + collectionContentsAsync.records());
+        check(collectionContentsReads.get() == 2,
+            "expected two GET /collections/42/contents requests, got "
+                + collectionContentsReads.get());
+        Map<String, Object> movedCollection = new LinkedHashMap<>();
+        movedCollection.put("type", "collection");
+        movedCollection.put("id", 8);
+        Map<String, Object> collectionUpdate = new LinkedHashMap<>();
+        collectionUpdate.put("move", List.of("article_7", movedCollection));
+        collectionUpdate.put("position", 1);
+        JsonNode updatedCollectionContents =
+            client.collections().updateContents("42", collectionUpdate);
+        check(updatedCollectionContents.path("success").asBoolean()
+                && updatedCollectionContents.size() == 1,
+            "collections.updateContents returned " + updatedCollectionContents);
+        JsonNode updatedCollectionContentsAsync =
+            client.collections().updateContentsAsync("42", collectionUpdate)
+                .get(5, TimeUnit.SECONDS);
+        check(updatedCollectionContentsAsync.path("success").asBoolean()
+                && updatedCollectionContentsAsync.size() == 1,
+            "collections.updateContentsAsync returned " + updatedCollectionContentsAsync);
+        check(collectionContentsUpdates.get() == 2,
+            "expected two PATCH /collections/42/contents requests, got "
+                + collectionContentsUpdates.get());
+
+        Page homeContents = client.helpCenter().contents(contentsQuery);
+        check(homeContents.size() == 1
+                && homeContents.get(0).path("id").asInt() == 42
+                && "collection".equals(homeContents.get(0).path("type").asText()),
+            "helpCenter.contents returned " + homeContents.records());
+        Page homeContentsAsync = client.helpCenter().contentsAsync(contentsQuery)
+            .get(5, TimeUnit.SECONDS);
+        check(homeContentsAsync.size() == 1
+                && homeContentsAsync.get(0).path("id").asInt() == 42
+                && "collection".equals(homeContentsAsync.get(0).path("type").asText()),
+            "helpCenter.contentsAsync returned " + homeContentsAsync.records());
+        check(helpCenterContentsReads.get() == 2,
+            "expected two GET /help_center/contents requests, got "
+                + helpCenterContentsReads.get());
+        Map<String, Object> homeOrder = new LinkedHashMap<>();
+        homeOrder.put("order", List.of("collection_42", "collection_57"));
+        JsonNode orderedHome = client.helpCenter().updateContents(homeOrder);
+        check(orderedHome.path("success").asBoolean() && orderedHome.size() == 1,
+            "helpCenter.updateContents returned " + orderedHome);
+        JsonNode orderedHomeAsync = client.helpCenter().updateContentsAsync(homeOrder)
+            .get(5, TimeUnit.SECONDS);
+        check(orderedHomeAsync.path("success").asBoolean()
+                && orderedHomeAsync.size() == 1,
+            "helpCenter.updateContentsAsync returned " + orderedHomeAsync);
+        check(helpCenterContentsUpdates.get() == 2,
+            "expected two PATCH /help_center/contents requests, got "
+                + helpCenterContentsUpdates.get());
 
         Page ticketTypes = client.ticketTypes().list();
         check(ticketTypes.size() == 1 && ticketTypes.get(0).get("id").asInt() == 7,
@@ -1493,7 +1747,8 @@ public final class ConsumerCheck {
             "expected two POST /news_centers/3/news_items/shipping_preview requests, got "
                 + newsItemShippingPreviews.get());
       }
-      System.out.println("CONSUMER CHECK OK: id=123 sync/async, ticket reads, search, writes, "
+      System.out.println("CONSUMER CHECK OK: id=123 sync/async, article redirects, "
+          + "collection and Help Center contents sync/async, ticket reads, search, writes, "
           + "activity, linking and deletion, ideas reads, writes and reviewed status changes, "
           + "idea issue discovery, search, linking, creation, sync, refresh, status events "
           + "and unlinking sync/async, insights list, find, create, update, extract and "

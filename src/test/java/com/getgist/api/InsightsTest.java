@@ -1009,7 +1009,7 @@ class InsightsTest {
     String queued = "{\"status\":\"queued\"}";
     String missing =
         "{\"errors\":[{\"code\":\"not_found\",\"field\":null,\"value\":null,"
-            + "\"message\":\"Couldn't find InsightExtraction\"}]}";
+            + "\"message\":\"Couldn't find Insight_extraction\"}]}";
     String unavailable = "{\"status\":\"error\",\"errors\":\"Unavailable\"}";
     String authentication =
         "{\"errors\":[{\"code\":\"authentication_failed\","
@@ -1078,7 +1078,7 @@ class InsightsTest {
             () -> other.insights().extractionAsync("shared-42"));
         assertApiError(
             otherFailure, NotFoundError.class, 404, "not_found",
-            "Couldn't find InsightExtraction", missing);
+            "Couldn't find Insight_extraction", missing);
         NotFoundError otherError = (NotFoundError) otherFailure;
         assertTrue(otherError.getErrors().get(0).get("field").isNull());
         assertTrue(otherError.getErrors().get(0).get("value").isNull());
@@ -1758,7 +1758,8 @@ class InsightsTest {
   }
 
   @Test
-  void listAsyncAndNextPageAsyncCancellationPropagates() throws Exception {
+  void listAsyncAndNextPageAsyncCancellationMarksFuturesCancelledWithoutReplay()
+      throws Exception {
     TestSupport.RecordingPause listPause = new TestSupport.RecordingPause();
     try (LocalHttpFixture fixture = LocalHttpFixture.stallHeaders()) {
       try (GistClient client =

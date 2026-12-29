@@ -1061,7 +1061,8 @@ class NewsItemsTest {
   }
 
   @Test
-  void shippingPreviewAsyncCancellationPropagatesWithoutReplay() throws Exception {
+  void shippingPreviewAsyncCancellationMarksFutureCancelledWithoutReplay()
+      throws Exception {
     Map<String, Object> attrs = TestSupport.map("idea_ids", List.of(202));
     TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
     try (LocalHttpFixture fixture = LocalHttpFixture.stallHeaders();

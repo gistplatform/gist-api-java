@@ -10,6 +10,7 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlMatching;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -379,6 +380,36 @@ class TicketsSearchTest {
         .withRequestBody(equalTo("{\"filter_query\":[]}"))
         .withHeader("Authorization", equalTo("Bearer " + READ_ONLY)));
     server.verify(0, getRequestedFor(urlMatching(".*")));
+  }
+
+  @Test
+  void lostSearchResponseMakesOneAttemptWithRetriesEnabled() throws Exception {
+    List<Map<String, Object>> filter = nestedFilter();
+    Map<String, Object> params = TestSupport.map("page", 1);
+    for (boolean async : new boolean[] {false, true}) {
+      TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+      try (LocalHttpFixture fixture = LocalHttpFixture.closeWithoutResponse()) {
+        try (GistClient client =
+            TestSupport.clientBuilder(fixture.baseUrl(), 2, pause).build()) {
+          Throwable failure = callFailure(
+              async,
+              () -> client.tickets().search(filter, params),
+              () -> client.tickets().searchAsync(filter, params));
+          ConnectionError error = assertInstanceOf(ConnectionError.class, failure);
+          assertNotNull(error.getCause());
+          assertEquals(1, fixture.connectionCount(),
+              "search replayed after a lost response");
+          assertEquals(1, fixture.requests().size());
+          assertTrue(
+              fixture.requests().get(0).startsWith("POST /tickets/search?page=1 "),
+              fixture.requests().get(0));
+          assertTrue(
+              fixture.requests().get(0).contains(NESTED_FILTER_JSON),
+              fixture.requests().get(0));
+          assertTrue(pause.delays.isEmpty());
+        }
+      }
+    }
   }
 
   @Test

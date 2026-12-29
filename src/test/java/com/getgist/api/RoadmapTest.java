@@ -855,7 +855,8 @@ class RoadmapTest {
   }
 
   @Test
-  void listAsyncAndNextPageAsyncCancellationPropagates() throws Exception {
+  void listAsyncAndNextPageAsyncCancellationMarksFuturesCancelledWithoutReplay()
+      throws Exception {
     TestSupport.RecordingPause listPause = new TestSupport.RecordingPause();
     try (LocalHttpFixture fixture = LocalHttpFixture.stallHeaders()) {
       try (GistClient client =

@@ -719,7 +719,7 @@ class IdeaIssuesTest {
             + "\"message\":\"This API key is read only\"}]}";
     String notFound =
         "{\"errors\":[{\"code\":\"not_found\",\"field\":null,\"value\":null,"
-            + "\"message\":\"Couldn't find IdeaIssue\"}]}";
+            + "\"message\":\"Couldn't find Idea_issue\"}]}";
     String unavailable =
         "{\"errors\":[{\"code\":\"service_unavailable\","
             + "\"message\":\"The issue provider is temporarily unavailable\"}]}";
@@ -818,7 +818,7 @@ class IdeaIssuesTest {
             () -> client.ideaIssues().listAsync(45));
         assertApiError(
             hiddenFailure, NotFoundError.class, 404, "not_found",
-            "Couldn't find IdeaIssue", notFound);
+            "Couldn't find Idea_issue", notFound);
         NotFoundError hiddenError = (NotFoundError) hiddenFailure;
         assertTrue(hiddenError.getErrors().get(0).get("field").isNull());
         assertTrue(hiddenError.getErrors().get(0).get("value").isNull());
@@ -1508,7 +1508,7 @@ class IdeaIssuesTest {
     String eventErrorPath = "/ideas/49/issues/7/status";
     String notFound =
         "{\"errors\":[{\"code\":\"not_found\",\"field\":null,\"value\":null,"
-            + "\"message\":\"Couldn't find IdeaIssue\"}]}";
+            + "\"message\":\"Couldn't find Idea_issue\"}]}";
     String sharedErrors = "{\"errors\":[\"Something went wrong. Please try again later.\"]}";
     String invalidUpdateBody = "{\"sync\":\"no\",\"confirm\":false}";
     String invalidEventBody =
@@ -1610,7 +1610,7 @@ class IdeaIssuesTest {
             () -> client.ideaIssues().refreshAsync(47, 7));
         assertApiError(
             missingFailure, NotFoundError.class, 404, "not_found",
-            "Couldn't find IdeaIssue", notFound);
+            "Couldn't find Idea_issue", notFound);
 
         Throwable updateErrorFailure = callFailure(
             async,

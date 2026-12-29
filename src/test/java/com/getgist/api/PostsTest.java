@@ -64,8 +64,8 @@ class PostsTest {
   private static final String LIVE_POST =
       "{\"id\":8,\"idea_id\":57,\"state\":\"published\",\"version\":4,"
           + "\"status\":\"in_progress\","
-          + "\"draft\":{\"title\":\"Scheduled exports\","
-          + "\"body_html\":\"<p>Run exports on a schedule.</p>\","
+          + "\"draft\":{\"title\":\"Scheduled exports draft\","
+          + "\"body_html\":\"<p>Draft scheduled exports.</p>\","
           + "\"board_id\":3,\"assignee_id\":null},"
           + "\"live\":{\"title\":\"Scheduled exports\","
           + "\"body_html\":\"<p>Run exports on a schedule.</p>\","
@@ -643,8 +643,14 @@ class PostsTest {
         assertEquals(4, live.get("version").asInt());
         assertTrue(live.get("draft").isObject());
         assertTrue(live.get("live").isObject());
-        assertEquals("Scheduled exports", live.get("draft").get("title").asText());
+        assertEquals("Scheduled exports draft", live.get("draft").get("title").asText());
+        assertEquals(
+            "<p>Draft scheduled exports.</p>",
+            live.get("draft").get("body_html").asText());
         assertEquals("Scheduled exports", live.get("live").get("title").asText());
+        assertEquals(
+            "<p>Run exports on a schedule.</p>",
+            live.get("live").get("body_html").asText());
         assertTrue(live.get("draft").get("assignee_id").isNull());
         assertTrue(live.get("live").get("assignee_id").isNull());
 
@@ -1848,8 +1854,8 @@ class PostsTest {
         assertEquals("unpublished", unpublished.get("state").asText());
         assertEquals(5, unpublished.get("version").asInt());
         assertEquals("in_progress", unpublished.get("status").asText());
-        assertEquals(Json.parse(LIVE_POST).get("draft"), unpublished.get("draft"));
-        assertEquals(Json.parse(LIVE_POST).get("live"), unpublished.get("live"));
+        assertEquals(Json.parse(UNPUBLISHED_POST).get("draft"), unpublished.get("draft"));
+        assertEquals(Json.parse(UNPUBLISHED_POST).get("live"), unpublished.get("live"));
       }
     }
     assertEquals(snapshot, attrs);
@@ -2448,8 +2454,8 @@ class PostsTest {
         assertEquals("published", changed.get("state").asText());
         assertEquals(5, changed.get("version").asInt());
         assertEquals("planned", changed.get("status").asText());
-        assertEquals(Json.parse(LIVE_POST).get("draft"), changed.get("draft"));
-        assertEquals(Json.parse(LIVE_POST).get("live"), changed.get("live"));
+        assertEquals(Json.parse(CHANGED_STATUS_POST).get("draft"), changed.get("draft"));
+        assertEquals(Json.parse(CHANGED_STATUS_POST).get("live"), changed.get("live"));
       }
     }
     assertEquals(snapshot, attrs);
@@ -2907,7 +2913,7 @@ class PostsTest {
   }
 
   @Test
-  void publicationAsyncCancellationPropagatesWithoutReplay() throws Exception {
+  void publicationAsyncCancellationMarksFuturesCancelledWithoutReplay() throws Exception {
     for (String method : new String[] {
         "preview", "publish", "unpublish", "statusPreview", "changeStatus"}) {
       Map<String, Object> attrs = new LinkedHashMap<>();
@@ -3399,7 +3405,8 @@ class PostsTest {
   }
 
   @Test
-  void listAsyncAndNextPageAsyncCancellationPropagates() throws Exception {
+  void listAsyncAndNextPageAsyncCancellationMarksFuturesCancelledWithoutReplay()
+      throws Exception {
     TestSupport.RecordingPause listPause = new TestSupport.RecordingPause();
     try (LocalHttpFixture fixture = LocalHttpFixture.stallHeaders()) {
       try (GistClient client =
