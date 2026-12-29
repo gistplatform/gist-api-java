@@ -41,6 +41,8 @@ public final class GistClient implements AutoCloseable {
   private final Ideas ideas;
   private final IdeaIssues ideaIssues;
   private final Insights insights;
+  private final Boards boards;
+  private final Roadmap roadmap;
   private final Assets assets;
   private final NewsCenters newsCenters;
   private final NewsItems newsItems;
@@ -76,6 +78,8 @@ public final class GistClient implements AutoCloseable {
     this.ideas = new Ideas(transport);
     this.ideaIssues = new IdeaIssues(transport);
     this.insights = new Insights(transport);
+    this.boards = new Boards(transport);
+    this.roadmap = new Roadmap(transport);
     this.assets = new Assets(transport);
     this.newsCenters = new NewsCenters(transport);
     this.newsItems = new NewsItems(transport);
@@ -192,6 +196,14 @@ public final class GistClient implements AutoCloseable {
 
   public Insights insights() {
     return insights;
+  }
+
+  public Boards boards() {
+    return boards;
+  }
+
+  public Roadmap roadmap() {
+    return roadmap;
   }
 
   public Assets assets() {

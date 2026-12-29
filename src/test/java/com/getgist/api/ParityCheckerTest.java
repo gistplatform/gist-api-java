@@ -130,6 +130,10 @@ class ParityCheckerTest {
     assertOperation(discovery, "insights.extract", "com.getgist.api.Insights", "extract", 1);
     assertOperation(
         discovery, "insights.extraction", "com.getgist.api.Insights", "extraction", 1);
+    assertOperation(discovery, "boards.list", "com.getgist.api.Boards", "list", 2);
+    assertOperation(discovery, "boards.find", "com.getgist.api.Boards", "find", 1);
+    assertOperation(discovery, "roadmap.list", "com.getgist.api.Roadmap", "list", 2);
+    assertOperation(discovery, "roadmap.find", "com.getgist.api.Roadmap", "find", 1);
     assertOperation(
         discovery, "conversations.convert_to_ticket", "com.getgist.api.Conversations",
         "convertToTicket", 1);
@@ -159,7 +163,7 @@ class ParityCheckerTest {
     String report = result.render();
     assertTrue(report.contains("PARITY OK"), report);
     assertTrue(
-        report.contains("SUMMARY: operations=175/175 sync, 175/175 async; cases=532/532"),
+        report.contains("SUMMARY: operations=179/179 sync, 179/179 async; cases=540/540"),
         report);
     assertTrue(report.contains("contacts.list | class=com.getgist.api.Contacts"), report);
     assertTrue(report.contains("CORE-001 | tests=case_CORE_001()"), report);
@@ -227,6 +231,40 @@ class ParityCheckerTest {
         untestedExtraction.render().contains("untested operation mapping: insights.extraction"),
         untestedExtraction.render());
 
+    ObjectNode missingRoadmapMapping = loadManifestNode();
+    ((ObjectNode) missingRoadmapMapping.get("operation_tests")).remove("roadmap.find");
+    Path roadmapManifest = tempDir.resolve("missing-roadmap-mapping-manifest.json");
+    Path roadmapExecuted = tempDir.resolve("missing-roadmap-mapping-executed.json");
+    writeJson(roadmapManifest, missingRoadmapMapping);
+    writeJson(roadmapExecuted, validExecuted(missingRoadmapMapping));
+    ParityChecker.Result untestedRoadmap =
+        ParityChecker.check(
+            projectRoot(),
+            projectRoot().resolve("target").resolve("classes"),
+            roadmapManifest,
+            roadmapExecuted,
+            null);
+    assertTrue(
+        untestedRoadmap.render().contains("untested operation mapping: roadmap.find"),
+        untestedRoadmap.render());
+
+    ObjectNode missingBoardsMapping = loadManifestNode();
+    ((ObjectNode) missingBoardsMapping.get("operation_tests")).remove("boards.list");
+    Path boardsManifest = tempDir.resolve("missing-boards-mapping-manifest.json");
+    Path boardsExecuted = tempDir.resolve("missing-boards-mapping-executed.json");
+    writeJson(boardsManifest, missingBoardsMapping);
+    writeJson(boardsExecuted, validExecuted(missingBoardsMapping));
+    ParityChecker.Result untestedBoards =
+        ParityChecker.check(
+            projectRoot(),
+            projectRoot().resolve("target").resolve("classes"),
+            boardsManifest,
+            boardsExecuted,
+            null);
+    assertTrue(
+        untestedBoards.render().contains("untested operation mapping: boards.list"),
+        untestedBoards.render());
+
     ObjectNode incompleteManifest = loadManifestNode();
     ArrayNode cases = (ArrayNode) incompleteManifest.get("cases");
     for (int i = cases.size() - 1; i >= 0; i--) {
@@ -254,7 +292,8 @@ class ParityCheckerTest {
     for (String missingCase :
         new String[] {
           "RES-320", "RES-328", "RES-338", "RES-340", "RES-346", "RES-354", "RES-362",
-          "RES-374", "RES-380", "RES-388", "RES-396", "RES-400"
+          "RES-374", "RES-380", "RES-388", "RES-396", "RES-400", "RES-402", "RES-404",
+          "RES-406", "RES-408"
         }) {
       ObjectNode manifest = loadManifestNode();
       ArrayNode cases = (ArrayNode) manifest.get("cases");
@@ -284,7 +323,7 @@ class ParityCheckerTest {
     ArrayNode replacedCases = (ArrayNode) replaced.get("cases");
     for (int i = replacedCases.size() - 1; i >= 0; i--) {
       if ("RES-320".equals(replacedCases.get(i).asText())) {
-        replacedCases.set(i, "RES-401");
+        replacedCases.set(i, "RES-409");
       }
     }
     Path replacedManifest = tempDir.resolve("replaced-slice-manifest.json");
@@ -300,7 +339,7 @@ class ParityCheckerTest {
             null);
     assertFalse(replacedResult.ok, replacedResult.render());
     assertTrue(replacedResult.render().contains("RES-320"), replacedResult.render());
-    assertTrue(replacedResult.render().contains("unexpected cases: RES-401"), replacedResult.render());
+    assertTrue(replacedResult.render().contains("unexpected cases: RES-409"), replacedResult.render());
   }
 
   @Test
@@ -1032,6 +1071,92 @@ class ParityCheckerTest {
     assertTrue(
         mismatchedInsightsReport.contains("overload parity mismatch"),
         mismatchedInsightsReport);
+
+    String boardsClient =
+        "package com.getgist.api; public class GistClient {"
+            + " public Boards boards() { return null; } }";
+    String syncOnlyBoards =
+        "package com.getgist.api; public class Boards {"
+            + " public Object list() { return null; }"
+            + " public Object list(java.util.Map<String, ?> query) { return null; }"
+            + " public Object find(Object id) { return null; } }";
+    Path boardsClasses =
+        compileFixture(
+            tempDir.resolve("missing-boards-async"),
+            mapOf("GistClient", boardsClient, "Boards", syncOnlyBoards));
+    List<String> boardsOperations = List.of("boards.list", "boards.find");
+    ParityChecker.DiscoveryResult missingBoardsAsync =
+        ParityChecker.discoverOperations(boardsClasses, boardsOperations);
+    String missingBoardsReport = missingBoardsAsync.render();
+    assertTrue(missingBoardsReport.contains("boards.list"), missingBoardsReport);
+    assertTrue(missingBoardsReport.contains("listAsync"), missingBoardsReport);
+    assertTrue(missingBoardsReport.contains("boards.find"), missingBoardsReport);
+    assertTrue(missingBoardsReport.contains("findAsync"), missingBoardsReport);
+
+    String mismatchedBoards =
+        "package com.getgist.api; public class Boards {"
+            + " public Object list() { return null; }"
+            + " public Object list(java.util.Map<String, ?> query) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> listAsync() {"
+            + " return null; }"
+            + " public Object find(Object id) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> findAsync() {"
+            + " return null; } }";
+    Path boardsMismatchClasses =
+        compileFixture(
+            tempDir.resolve("mismatched-boards"),
+            mapOf("GistClient", boardsClient, "Boards", mismatchedBoards));
+    ParityChecker.DiscoveryResult mismatchedBoardsResult =
+        ParityChecker.discoverOperations(boardsMismatchClasses, boardsOperations);
+    String mismatchedBoardsReport = mismatchedBoardsResult.render();
+    assertTrue(mismatchedBoardsReport.contains("boards.list"), mismatchedBoardsReport);
+    assertTrue(mismatchedBoardsReport.contains("boards.find"), mismatchedBoardsReport);
+    assertTrue(
+        mismatchedBoardsReport.contains("overload parity mismatch"),
+        mismatchedBoardsReport);
+
+    String roadmapClient =
+        "package com.getgist.api; public class GistClient {"
+            + " public Roadmap roadmap() { return null; } }";
+    String syncOnlyRoadmap =
+        "package com.getgist.api; public class Roadmap {"
+            + " public Object list() { return null; }"
+            + " public Object list(java.util.Map<String, ?> query) { return null; }"
+            + " public Object find(Object postId) { return null; } }";
+    Path roadmapClasses =
+        compileFixture(
+            tempDir.resolve("missing-roadmap-async"),
+            mapOf("GistClient", roadmapClient, "Roadmap", syncOnlyRoadmap));
+    List<String> roadmapOperations = List.of("roadmap.list", "roadmap.find");
+    ParityChecker.DiscoveryResult missingRoadmapAsync =
+        ParityChecker.discoverOperations(roadmapClasses, roadmapOperations);
+    String missingRoadmapReport = missingRoadmapAsync.render();
+    assertTrue(missingRoadmapReport.contains("roadmap.list"), missingRoadmapReport);
+    assertTrue(missingRoadmapReport.contains("listAsync"), missingRoadmapReport);
+    assertTrue(missingRoadmapReport.contains("roadmap.find"), missingRoadmapReport);
+    assertTrue(missingRoadmapReport.contains("findAsync"), missingRoadmapReport);
+
+    String mismatchedRoadmap =
+        "package com.getgist.api; public class Roadmap {"
+            + " public Object list() { return null; }"
+            + " public Object list(java.util.Map<String, ?> query) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> listAsync() {"
+            + " return null; }"
+            + " public Object find(Object postId) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> findAsync() {"
+            + " return null; } }";
+    Path roadmapMismatchClasses =
+        compileFixture(
+            tempDir.resolve("mismatched-roadmap"),
+            mapOf("GistClient", roadmapClient, "Roadmap", mismatchedRoadmap));
+    ParityChecker.DiscoveryResult mismatchedRoadmapResult =
+        ParityChecker.discoverOperations(roadmapMismatchClasses, roadmapOperations);
+    String mismatchedRoadmapReport = mismatchedRoadmapResult.render();
+    assertTrue(mismatchedRoadmapReport.contains("roadmap.list"), mismatchedRoadmapReport);
+    assertTrue(mismatchedRoadmapReport.contains("roadmap.find"), mismatchedRoadmapReport);
+    assertTrue(
+        mismatchedRoadmapReport.contains("overload parity mismatch"),
+        mismatchedRoadmapReport);
   }
 
   @Test

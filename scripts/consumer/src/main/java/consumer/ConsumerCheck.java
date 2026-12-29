@@ -61,6 +61,16 @@ public final class ConsumerCheck {
     AtomicInteger insightUpdates = new AtomicInteger();
     AtomicInteger insightExtractions = new AtomicInteger();
     AtomicInteger insightExtractionFetches = new AtomicInteger();
+    AtomicInteger boardLists = new AtomicInteger();
+    AtomicInteger boardFinds = new AtomicInteger();
+    AtomicInteger roadmapLists = new AtomicInteger();
+    AtomicInteger roadmapFinds = new AtomicInteger();
+    String boardResponse = "{\"board\":{\"id\":3,\"name\":\"Feature requests\"}}";
+    String roadmapPostResponse =
+        "{\"post\":{\"id\":7,\"title\":\"Export filtered reports\","
+            + "\"body_html\":\"<p>Download the selected rows.</p>\","
+            + "\"board_id\":3,\"status\":\"planned\",\"votes\":12,"
+            + "\"published_at\":\"2026-12-20T10:00:00.000Z\"}}";
     String insightResponse =
         "{\"insight\":{\"id\":42,\"origin\":\"external\",\"quote\":\"Export all results\","
             + "\"kind\":\"asked\",\"said_at\":\"2026-12-01T09:00:00.000Z\","
@@ -524,6 +534,50 @@ public final class ConsumerCheck {
         respond(exchange, 200, extractionResponse);
       } else {
         respond(exchange, 404, "{\"errors\":[\"unexpected extraction submit\"]}");
+      }
+    });
+    server.createContext("/boards/3", exchange -> {
+      if ("GET".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null) {
+        boardFinds.incrementAndGet();
+        respond(exchange, 200, boardResponse);
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected board request\"]}");
+      }
+    });
+    server.createContext("/boards", exchange -> {
+      if ("GET".equals(exchange.getRequestMethod())
+          && "page=2&per_page=20".equals(exchange.getRequestURI().getRawQuery())) {
+        boardLists.incrementAndGet();
+        respond(exchange, 200,
+            "{\"boards\":[{\"id\":3,\"name\":\"Feature requests\"}],"
+                + "\"total_count\":1,\"pages\":{}}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected boards request\"]}");
+      }
+    });
+    server.createContext("/roadmap/7", exchange -> {
+      if ("GET".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null) {
+        roadmapFinds.incrementAndGet();
+        respond(exchange, 200, roadmapPostResponse);
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected roadmap post request\"]}");
+      }
+    });
+    server.createContext("/roadmap", exchange -> {
+      if ("GET".equals(exchange.getRequestMethod())
+          && "board_id=3&status=planned&page=2&per_page=20".equals(
+              exchange.getRequestURI().getRawQuery())) {
+        roadmapLists.incrementAndGet();
+        respond(exchange, 200,
+            "{\"roadmap\":[{\"id\":7,\"title\":\"Export filtered reports\","
+                + "\"body_html\":\"<p>Download the selected rows.</p>\","
+                + "\"board_id\":3,\"status\":\"planned\",\"votes\":12,"
+                + "\"published_at\":\"2026-12-20T10:00:00.000Z\"}],"
+                + "\"total_count\":1,\"pages\":{}}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected roadmap request\"]}");
       }
     });
     server.start();
@@ -1034,13 +1088,62 @@ public final class ConsumerCheck {
         check(insightExtractionFetches.get() == 2,
             "expected two GET /insights/extractions/interview-42 requests, got "
                 + insightExtractionFetches.get());
+        Map<String, Object> boardQuery = new LinkedHashMap<>();
+        boardQuery.put("page", 2);
+        boardQuery.put("per_page", 20);
+        Page boards = client.boards().list(boardQuery);
+        check(boards.size() == 1 && boards.get(0).path("id").asInt() == 3
+                && "Feature requests".equals(boards.get(0).path("name").asText()),
+            "boards.list returned " + boards.records());
+        Page boardsAsync = client.boards().listAsync(boardQuery)
+            .get(5, TimeUnit.SECONDS);
+        check(boardsAsync.size() == 1 && boardsAsync.get(0).path("id").asInt() == 3,
+            "boards.listAsync returned " + boardsAsync.records());
+        check(boardLists.get() == 2,
+            "expected two GET /boards requests, got " + boardLists.get());
+        JsonNode board = client.boards().find(3);
+        check(board.path("id").asInt() == 3
+                && "Feature requests".equals(board.path("name").asText())
+                && !board.has("board"),
+            "boards.find returned " + board);
+        JsonNode boardAsync = client.boards().findAsync(3).get(5, TimeUnit.SECONDS);
+        check(boardAsync.path("id").asInt() == 3 && !boardAsync.has("board"),
+            "boards.findAsync returned " + boardAsync);
+        check(boardFinds.get() == 2,
+            "expected two GET /boards/3 requests, got " + boardFinds.get());
+        Map<String, Object> roadmapQuery = new LinkedHashMap<>();
+        roadmapQuery.put("board_id", 3);
+        roadmapQuery.put("status", "planned");
+        roadmapQuery.put("page", 2);
+        roadmapQuery.put("per_page", 20);
+        Page roadmap = client.roadmap().list(roadmapQuery);
+        check(roadmap.size() == 1 && roadmap.get(0).path("id").asInt() == 7
+                && "planned".equals(roadmap.get(0).path("status").asText()),
+            "roadmap.list returned " + roadmap.records());
+        Page roadmapAsync = client.roadmap().listAsync(roadmapQuery)
+            .get(5, TimeUnit.SECONDS);
+        check(roadmapAsync.size() == 1 && roadmapAsync.get(0).path("id").asInt() == 7,
+            "roadmap.listAsync returned " + roadmapAsync.records());
+        check(roadmapLists.get() == 2,
+            "expected two GET /roadmap requests, got " + roadmapLists.get());
+        JsonNode roadmapPost = client.roadmap().find(7);
+        check(roadmapPost.path("id").asInt() == 7
+                && "Export filtered reports".equals(roadmapPost.path("title").asText())
+                && !roadmapPost.has("post"),
+            "roadmap.find returned " + roadmapPost);
+        JsonNode roadmapPostAsync = client.roadmap().findAsync(7)
+            .get(5, TimeUnit.SECONDS);
+        check(roadmapPostAsync.path("id").asInt() == 7 && !roadmapPostAsync.has("post"),
+            "roadmap.findAsync returned " + roadmapPostAsync);
+        check(roadmapFinds.get() == 2,
+            "expected two GET /roadmap/7 requests, got " + roadmapFinds.get());
       }
       System.out.println("CONSUMER CHECK OK: id=123 sync/async, ticket reads, search, writes, "
           + "activity, linking and deletion, ideas reads, writes and reviewed status changes, "
           + "idea issue discovery, search, linking, creation, sync, refresh, status events "
           + "and unlinking sync/async, insights list, find, create, update, extract and "
-          + "extraction sync/async, lazy page two fetched once, java="
-          + System.getProperty("java.version"));
+          + "extraction sync/async, boards list and find sync/async, roadmap list and find "
+          + "sync/async, lazy page two fetched once, java=" + System.getProperty("java.version"));
     } finally {
       server.stop(0);
     }

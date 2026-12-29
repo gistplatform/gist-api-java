@@ -1,6 +1,6 @@
 # gist-api-java
 
-A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents, article redirects, ticket types, ticket states, tickets, ticket writes, private ticket activity and ticket linking, sharing and deletion, ideas and reviewed idea status changes, idea issue discovery, linking, creation, sync, refresh, status events and unlinking, insight listing, capture and edits, transcript extraction and retrieval, news, file uploads and ecommerce.
+A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents, article redirects, ticket types, ticket states, tickets, ticket writes, private ticket activity and ticket linking, sharing and deletion, ideas and reviewed idea status changes, idea issue discovery, linking, creation, sync, refresh, status events and unlinking, insight listing, capture and edits, transcript extraction and retrieval, feedback boards and public roadmap, news, file uploads and ecommerce.
 
 Resource methods return Jackson `JsonNode` values: the API's JSON with its outer wrapper removed where the resource method identifies one. List methods return a `Page` (see [Pagination](#pagination)). Every synchronous operation has a `CompletableFuture` counterpart with an `Async` suffix. Attributes and filters are passed as `Map<String, ?>` with literal API field names; caller input is never mutated.
 
@@ -148,6 +148,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `insights.list`, `insights.find` | Yes with `read_insights` scope |
 | `insights.create`, `insights.update` | Yes with `write_insights` scope |
 | `insights.extract`, `insights.extraction` | No: API key only (full workspace key; read-only keys get 403) |
+| `boards.list`, `boards.find`, `roadmap.list`, `roadmap.find` | Yes with `read_ideas` scope |
 | `client.tokenInfo` | Yes, with any valid token |
 | Subscription types, segments, forms, campaigns, companies, company properties, notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news and ecommerce | No: API key only |
 
@@ -899,6 +900,36 @@ JsonNode extraction = client.insights().extraction("interview-42");
 
 Lists and finds require `read_insights` (or a workspace API key; read-only keys may read) and follow the shared GET retry rules. Creates and updates require `write_insights` and a full API key or OAuth token; read-only keys, tokens without the scope or teammates without Feedback permission get `403` (`PermissionError`), invalid credentials get `401` (`AuthenticationError`), missing, foreign or hidden insights and disabled external capture get `404` (`NotFoundError` `Couldn't find Insight`), validation failures get `422` (`UnprocessableEntityError`), and reusing a `request_id` with a different payload or a different key on the same Gist span gets plain `ApiError` with status `409`, code `not_unique`, field `request_id` and message `Request already used`. Writes are never retried after an uncertain response, read timeout, reset or 5xx; 429 and pre-connection retries apply. Transcript extraction and retrieval require a full workspace API key for the same workspace: read-only keys get `403`, OAuth tokens get `401`, and another full key gets `404` for an existing request ID. Every call has an `Async` counterpart returning `CompletableFuture`.
 
+## Boards and public roadmap
+
+```java
+// List Feedback boards with paging only; total_count stays on the wire
+Page boards = client.boards().list(Map.of("page", 2, "per_page", 20));
+boards.forEach(board -> System.out.println(board.path("name").asText()));
+Page nextBoards = boards.nextPage(); // lazy; no prefetch
+
+// Find one board (unwraps the board envelope)
+JsonNode board = client.boards().find(3);
+
+// List live public roadmap rows filtered by board and status
+Page roadmap = client.roadmap().list(Map.of(
+    "board_id", 3,
+    "status", "planned",
+    "page", 1,
+    "per_page", 20));
+roadmap.forEach(post -> System.out.println(post.path("title").asText()));
+Page nextRoadmap = roadmap.nextPage(); // preserves board_id, status and paging
+
+// Find one live post by public post ID (not the idea ID; unwraps the post envelope)
+JsonNode post = client.roadmap().find(7);
+```
+
+`boards.list` sends `GET /boards` and returns a `Page` of `boards` records with `pages` metadata. It accepts paging only (`page`, `per_page` max 60); `total_count` stays on the wire outside the page wrapper. Filters such as `q` or `board_id` are sent unchanged and rejected by the server with `422` (`UnprocessableEntityError` `invalid_record` `Invalid Feedback parameters`) rather than checked locally. `boards.find(id)` sends `GET /boards/{id}` and unwraps the `board` envelope with its `id` and `name`.
+
+`roadmap.list` sends `GET /roadmap` and returns a `Page` of `roadmap` records with `pages` metadata. Optional `board_id` (positive integer) and `status` (`open`, `considering`, `planned`, `in_progress`, `shipped` or `not_planned`) filters and `page`/`per_page` stay on `nextPage()`/`nextPageAsync()`/`autoPagingIterable()` links; `total_count` stays on the wire. Rows are live published posts with public `id`, `title`, `body_html`, `board_id`, `status`, `votes` and `published_at`; unknown response fields are preserved. `roadmap.find(postId)` sends `GET /roadmap/{post_id}` and unwraps the `post` envelope by public post ID only. Missing or unpublished posts get `404` (`NotFoundError` `Couldn't find Public_roadmap`) without any draft lookup or fallback to private posts. Path IDs reject missing, blank, `.` and `..` locally before I/O and are percent-encoded once; no query or body is sent by find.
+
+All four calls require `read_ideas` (or a workspace API key; read-only keys may read), follow the shared GET retry rules, never prefetch pages, follow next links on the configured base URL only (foreign hosts resolve to `base_url`, unsupported schemes raise `Error` before any request) and stop `autoPagingIterable()` when a next link repeats. Invalid credentials get `401` (`AuthenticationError`), missing OAuth scope or permission denial gets `403` (`PermissionError` `action_forbidden` `Feedback access denied`), missing boards, unpublished posts and unavailable or hidden portals get `404`, and server validation failures get `422`. Every call has an `Async` counterpart returning `CompletableFuture`.
+
 ## Assets
 
 ```java
@@ -1175,7 +1206,7 @@ From the SDK checkout, with a JDK 11+ and Maven on `PATH`:
 mvn clean verify
 ```
 
-This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 175 operations in both synchronous and `Async` form and 532 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
+This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 179 operations in both synchronous and `Async` form and 540 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
 
 ```sh
 scripts/parity

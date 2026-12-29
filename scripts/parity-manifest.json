@@ -1,5 +1,5 @@
 {
-  "contract_sha256": "b1c36c116e7c26dbd9e3c0abd5c2460d86c567a78f7e97f0251a7581f8fe2bb0",
+  "contract_sha256": "0187c0aa4554265e24156a3ee8ec2486da12a2f46bfe0d2940bca1a239875cee",
   "operations": [
     "client.token_info",
     "contacts.list",
@@ -175,7 +175,11 @@
     "insights.create",
     "insights.update",
     "insights.extract",
-    "insights.extraction"
+    "insights.extraction",
+    "boards.list",
+    "boards.find",
+    "roadmap.list",
+    "roadmap.find"
   ],
   "cases": [
     "CORE-001",
@@ -709,7 +713,15 @@
     "RES-397",
     "RES-398",
     "RES-399",
-    "RES-400"
+    "RES-400",
+    "RES-401",
+    "RES-402",
+    "RES-403",
+    "RES-404",
+    "RES-405",
+    "RES-406",
+    "RES-407",
+    "RES-408"
   ],
   "operation_tests": {
     "client.token_info": [
@@ -1236,6 +1248,18 @@
     ],
     "insights.extraction": [
       "InsightsTest::extractionFetchesOpaqueRequestIdStatesAndUnwrapsExtractionEnvelope"
+    ],
+    "boards.list": [
+      "BoardsTest::listPagesBoardsWithPagingOnlyParametersAndReturnsBoardsPage"
+    ],
+    "boards.find": [
+      "BoardsTest::findFetchesBoardByIdAndUnwrapsBoardEnvelope"
+    ],
+    "roadmap.list": [
+      "RoadmapTest::listFiltersLiveRoadmapRowsByBoardAndStatusAndReturnsRoadmapPage"
+    ],
+    "roadmap.find": [
+      "RoadmapTest::findFetchesLiveRoadmapPostByPublicPostIdAndUnwrapsPostEnvelope"
     ]
   }
 }

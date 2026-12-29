@@ -28,7 +28,7 @@ mvn --batch-mode --no-transfer-progress clean verify
 scripts/verify-consumer
 ```
 
-`mvn clean verify` runs JUnit 5 and parity checks (175 operations in each sync and async mode, 532 named cases), then attaches the sources and Javadoc JARs. `scripts/verify-consumer` installs into a fresh temporary Maven repository, checks the installed POM metadata, main JAR, sources JAR and Javadoc JAR contents, then compiles and runs a clean Java 11 consumer against loopback. The consumer checks `contacts().find(123)` and `findAsync(123)` expose numeric id `123` directly, checks ticket type, state and ticket reads plus ticket search, writes, private notes/assignment/status and ticket linking/sharing/deletion, idea reads, writes and reviewed status changes, idea issue discovery, search, linking, creation, sync, refresh, status events and unlinking, and insights list, find, create, update, extract and extraction in sync and async modes, and checks two-page list iteration fetches page two only during `autoPagingIterable()`, exactly once.
+`mvn clean verify` runs JUnit 5 and parity checks (179 operations in each sync and async mode, 540 named cases), then attaches the sources and Javadoc JARs. `scripts/verify-consumer` installs into a fresh temporary Maven repository, checks the installed POM metadata, main JAR, sources JAR and Javadoc JAR contents, then compiles and runs a clean Java 11 consumer against loopback. The consumer checks `contacts().find(123)` and `findAsync(123)` expose numeric id `123` directly, checks ticket type, state and ticket reads plus ticket search, writes, private notes/assignment/status and ticket linking/sharing/deletion, idea reads, writes and reviewed status changes, idea issue discovery, search, linking, creation, sync, refresh, status events and unlinking, insights list, find, create, update, extract and extraction, and boards and roadmap list and find in sync and async modes, and checks two-page list iteration fetches page two only during `autoPagingIterable()`, exactly once.
 
 When a workspace checkout of `docs/sdk/contract.md` is available, also check the parity manifest against the contract. Adjust the path to the contract for the checkout location:
 
@@ -36,7 +36,7 @@ When a workspace checkout of `docs/sdk/contract.md` is available, also check the
 scripts/parity ../docs/sdk/contract.md
 ```
 
-`scripts/parity` reads the classes and executed-case report produced by `mvn clean verify`. Expected output ends with `PARITY OK` and `operations=175/175 sync, 175/175 async; cases=532/532`.
+`scripts/parity` reads the classes and executed-case report produced by `mvn clean verify`. Expected output ends with `PARITY OK` and `operations=179/179 sync, 179/179 async; cases=540/540`.
 
 Inspect the three JARs before release if needed:
 
