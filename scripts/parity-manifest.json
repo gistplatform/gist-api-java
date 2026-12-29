@@ -1,5 +1,5 @@
 {
-  "contract_sha256": "23df7569ec97f48f92110c4b5f9ba32838e3cda10026550ead7e69f1022d1a0b",
+  "contract_sha256": "09d6832a6c626f3321af1d464127dc929ef0f51aa328d7537eaea364de77e0dc",
   "operations": [
     "client.token_info",
     "contacts.list",
@@ -162,7 +162,10 @@
     "ideas.create",
     "ideas.update",
     "ideas.status_preview",
-    "ideas.change_status"
+    "ideas.change_status",
+    "idea_issues.list",
+    "idea_issues.search",
+    "idea_issues.create"
   ],
   "cases": [
     "CORE-001",
@@ -670,7 +673,13 @@
     "RES-371",
     "RES-372",
     "RES-373",
-    "RES-374"
+    "RES-374",
+    "RES-375",
+    "RES-376",
+    "RES-377",
+    "RES-378",
+    "RES-379",
+    "RES-380"
   ],
   "operation_tests": {
     "client.token_info": [
@@ -1158,6 +1167,15 @@
     ],
     "ideas.change_status": [
       "IdeasTest::changeStatusAppliesCallerApprovedReviewAndUnwrapsIdea"
+    ],
+    "idea_issues.list": [
+      "IdeaIssuesTest::listFetchesWholeIssuesBodyWithoutPagingOrUnwrapping"
+    ],
+    "idea_issues.search": [
+      "IdeaIssuesTest::searchPostsProviderAndQueryAndReturnsWholeIssuesBody"
+    ],
+    "idea_issues.create": [
+      "IdeaIssuesTest::createLinksLinearIssueWithOnePostAndReturnsWholeUpdatedListResult"
     ]
   }
 }
