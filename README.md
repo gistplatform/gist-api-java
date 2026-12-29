@@ -634,7 +634,7 @@ Map<String, Object> clearAssignee = new LinkedHashMap<>();
 clearAssignee.put("assignee_id", null); // explicit null clears teammate and team assignment
 JsonNode clearedTicket = client.tickets().assign(7, clearAssignee);
 JsonNode snoozedTicket = client.tickets().changeStatus(7, Map.of(
-    "state", "snoozed", "snooze_until", 1800000000L, "email", "ada@example.com"));
+    "state", "snoozed", "snooze_until", java.time.Instant.now().plusSeconds(3600).getEpochSecond(), "email", "ada@example.com"));
 ```
 
 `ticketTypes.list` and `ticketStates.list` return a `Page` for one response with empty metadata and no next page; `ticketStates.list` includes archived states. `archived` is sent literally, so only `archived: true` selects archived ticket types; an archived type returns `404` on `find(7)` unless `archived: true` is passed. `tickets.list` reads `tickets` records and `pages` metadata; an empty `{"tickets":{}}` result is an empty `Page`, and invalid paging or filters are server errors (`BadRequestError`). `nextPage()`/`nextPageAsync()` and `autoPagingIterable()` follow the server's `next` link preserving filters, sort and the opaque `starting_after` cursor, including the ascending `updated_at` `.bound` suffix. `tickets.find` unwraps the `ticket` envelope and preserves unknown fields; unavailable ticket workspaces or missing tickets raise `NotFoundError`. Ticket reads allow OAuth tokens with the `read_tickets` scope as well as API keys. Every call has an `Async` counterpart returning `CompletableFuture`.
