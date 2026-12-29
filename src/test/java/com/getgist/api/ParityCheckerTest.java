@@ -89,6 +89,7 @@ class ParityCheckerTest {
     assertOperation(discovery, "ticket_states.list", "com.getgist.api.TicketStates", "list", 1);
     assertOperation(discovery, "tickets.list", "com.getgist.api.Tickets", "list", 2);
     assertOperation(discovery, "tickets.find", "com.getgist.api.Tickets", "find", 1);
+    assertOperation(discovery, "tickets.search", "com.getgist.api.Tickets", "search", 4);
     assertOperation(discovery, "contact_notes.list", "com.getgist.api.Notes", "list", 2);
     assertOperation(discovery, "company_notes.list", "com.getgist.api.Notes", "list", 2);
     assertOperation(
@@ -115,7 +116,7 @@ class ParityCheckerTest {
     String report = result.render();
     assertTrue(report.contains("PARITY OK"), report);
     assertTrue(
-        report.contains("SUMMARY: operations=144/144 sync, 144/144 async; cases=470/470"),
+        report.contains("SUMMARY: operations=145/145 sync, 145/145 async; cases=472/472"),
         report);
     assertTrue(report.contains("contacts.list | class=com.getgist.api.Contacts"), report);
     assertTrue(report.contains("CORE-001 | tests=case_CORE_001()"), report);
@@ -190,7 +191,7 @@ class ParityCheckerTest {
 
   @Test
   void explicitCaseInventoryRejectsMissingNewSliceAndArbitraryReplacement() throws Exception {
-    for (String missingCase : new String[] {"RES-320", "RES-328", "RES-338"}) {
+    for (String missingCase : new String[] {"RES-320", "RES-328", "RES-338", "RES-340"}) {
       ObjectNode manifest = loadManifestNode();
       ArrayNode cases = (ArrayNode) manifest.get("cases");
       for (int i = cases.size() - 1; i >= 0; i--) {
@@ -219,7 +220,7 @@ class ParityCheckerTest {
     ArrayNode replacedCases = (ArrayNode) replaced.get("cases");
     for (int i = replacedCases.size() - 1; i >= 0; i--) {
       if ("RES-320".equals(replacedCases.get(i).asText())) {
-        replacedCases.set(i, "RES-339");
+        replacedCases.set(i, "RES-341");
       }
     }
     Path replacedManifest = tempDir.resolve("replaced-slice-manifest.json");
@@ -235,7 +236,7 @@ class ParityCheckerTest {
             null);
     assertFalse(replacedResult.ok, replacedResult.render());
     assertTrue(replacedResult.render().contains("RES-320"), replacedResult.render());
-    assertTrue(replacedResult.render().contains("unexpected cases: RES-339"), replacedResult.render());
+    assertTrue(replacedResult.render().contains("unexpected cases: RES-341"), replacedResult.render());
   }
 
   @Test
@@ -496,6 +497,47 @@ class ParityCheckerTest {
     assertTrue(
         mismatchedTicketTypesFind.render().contains("overload parity mismatch"),
         mismatchedTicketTypesFind.render());
+
+    String ticketsClient =
+        "package com.getgist.api; public class GistClient {"
+            + " public Tickets tickets() { return null; } }";
+    String syncOnlyTicketsSearch =
+        "package com.getgist.api; public class Tickets {"
+            + " public Object search() { return null; } }";
+    Path ticketsClasses =
+        compileFixture(
+            tempDir.resolve("missing-tickets-search-async"),
+            mapOf("GistClient", ticketsClient, "Tickets", syncOnlyTicketsSearch));
+    ParityChecker.DiscoveryResult missingTicketsSearchAsync =
+        ParityChecker.discoverOperations(
+            ticketsClasses, Collections.singletonList("tickets.search"));
+    assertTrue(
+        missingTicketsSearchAsync.render().contains("tickets.search"),
+        missingTicketsSearchAsync.render());
+    assertTrue(
+        missingTicketsSearchAsync.render().contains("searchAsync"),
+        missingTicketsSearchAsync.render());
+
+    String mismatchedTicketsSearch =
+        "package com.getgist.api; public class Tickets {"
+            + " public Object search() { return null; }"
+            + " public Object search(Object filterQuery) { return null; }"
+            + " public Object search(java.util.Map<String, ?> params) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> searchAsync() {"
+            + " return null; } }";
+    Path ticketsSearchMismatchClasses =
+        compileFixture(
+            tempDir.resolve("mismatched-tickets-search"),
+            mapOf("GistClient", ticketsClient, "Tickets", mismatchedTicketsSearch));
+    ParityChecker.DiscoveryResult mismatchedTicketsSearchResult =
+        ParityChecker.discoverOperations(
+            ticketsSearchMismatchClasses, Collections.singletonList("tickets.search"));
+    assertTrue(
+        mismatchedTicketsSearchResult.render().contains("tickets.search"),
+        mismatchedTicketsSearchResult.render());
+    assertTrue(
+        mismatchedTicketsSearchResult.render().contains("overload parity mismatch"),
+        mismatchedTicketsSearchResult.render());
   }
 
   @Test

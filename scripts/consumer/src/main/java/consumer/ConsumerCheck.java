@@ -28,6 +28,7 @@ public final class ConsumerCheck {
     AtomicInteger contactGets = new AtomicInteger();
     AtomicInteger pageOneGets = new AtomicInteger();
     AtomicInteger pageTwoGets = new AtomicInteger();
+    AtomicInteger ticketSearches = new AtomicInteger();
 
     HttpServer server = HttpServer.create(
         new InetSocketAddress("127.0.0.1", 0), 0);
@@ -59,6 +60,18 @@ public final class ConsumerCheck {
         "{\"ticket_states\":[{\"id\":3,\"category\":\"submitted\"}]}"));
     server.createContext("/tickets/7", exchange -> respond(exchange, 200,
         "{\"ticket\":{\"id\":7,\"number\":42}}"));
+    server.createContext("/tickets/search", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("POST".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && "{\"filter_query\":[]}".equals(body)) {
+        ticketSearches.incrementAndGet();
+        respond(exchange, 200, "{\"tickets\":[{\"id\":7,\"number\":42}],\"pages\":{}}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected ticket search\"]}");
+      }
+    });
     server.createContext("/tickets", exchange -> respond(exchange, 200,
         "{\"tickets\":[{\"id\":7}],\"pages\":{}}"));
     server.start();
@@ -117,8 +130,18 @@ public final class ConsumerCheck {
         Page tickets = client.tickets().list();
         check(tickets.size() == 1 && tickets.get(0).get("id").asInt() == 7,
             "tickets.list returned " + tickets.records());
+        Page searchedTickets = client.tickets().search();
+        check(searchedTickets.size() == 1
+                && searchedTickets.get(0).get("id").asInt() == 7,
+            "tickets.search returned " + searchedTickets.records());
+        Page searchedTicketsAsync = client.tickets().searchAsync().get(5, TimeUnit.SECONDS);
+        check(searchedTicketsAsync.size() == 1
+                && searchedTicketsAsync.get(0).get("id").asInt() == 7,
+            "tickets.searchAsync returned " + searchedTicketsAsync.records());
+        check(ticketSearches.get() == 2,
+            "expected two POST /tickets/search requests, got " + ticketSearches.get());
       }
-      System.out.println("CONSUMER CHECK OK: id=123 sync/async, ticket reads sync/async, "
+      System.out.println("CONSUMER CHECK OK: id=123 sync/async, ticket reads and search sync/async, "
           + "lazy page two fetched once, java=" + System.getProperty("java.version"));
     } finally {
       server.stop(0);

@@ -123,7 +123,7 @@ The HTTP client does not follow redirects or perform hidden transport retries; t
 
 ## Authentication
 
-Use an API key from the Gist dashboard: [Settings → API key](https://app.getgist.com/projects/_/settings/api-key). Full API keys work on every endpoint. Read-only API keys allow GET requests and `conversations.search`; every other POST, PATCH or DELETE (including `contacts.batchCreate`, `assets.upload`, tag writes and `conversations.untag`) returns `403` (`PermissionError`).
+Use an API key from the Gist dashboard: [Settings → API key](https://app.getgist.com/projects/_/settings/api-key). Full API keys work on every endpoint. Read-only API keys allow GET requests and the allowlisted POST searches `conversations.search` and `tickets.search`; POST, PATCH and DELETE calls outside the server allowlist (including `contacts.batchCreate`, `assets.upload`, tag writes and `conversations.untag`) return `403` (`PermissionError`).
 
 OAuth access tokens work only on the resources an app's scopes cover; elsewhere the API returns `401` (`AuthenticationError`). The SDK only sends the bearer token; OAuth grants and token refresh are outside the SDK.
 
@@ -583,9 +583,21 @@ Page cursorTickets = client.tickets().list(Map.of(
     "order", "asc",
     "starting_after", "opaque-cursor.1735000001000000"));
 JsonNode ticket = client.tickets().find(7);
+
+// Ticket search: nested filter_query blocks in the JSON body, paging and time filters in query
+List<Map<String, Object>> ticketFilter = List.of(
+    Map.of("criteria", List.of(
+        Map.of("key", "kind", "operator", "=", "value", "internal"),
+        Map.of("key", "title", "operator", "~", "value", "refund"))));
+Page searchedTickets = client.tickets().search(ticketFilter, Map.of(
+    "page", 2, "per_page", 10, "order_by", "created_at", "order", "asc",
+    "created_since", 1735000000L, "updated_since", 1735000100L));
+Page nextSearchedTickets = searchedTickets.nextPage(); // re-POSTs the same filter_query body
 ```
 
 `ticketTypes.list` and `ticketStates.list` return a `Page` for one response with empty metadata and no next page; `ticketStates.list` includes archived states. `archived` is sent literally, so only `archived: true` selects archived ticket types; an archived type returns `404` on `find(7)` unless `archived: true` is passed. `tickets.list` reads `tickets` records and `pages` metadata; an empty `{"tickets":{}}` result is an empty `Page`, and invalid paging or filters are server errors (`BadRequestError`). `nextPage()`/`nextPageAsync()` and `autoPagingIterable()` follow the server's `next` link preserving filters, sort and the opaque `starting_after` cursor, including the ascending `updated_at` `.bound` suffix. `tickets.find` unwraps the `ticket` envelope and preserves unknown fields; unavailable ticket workspaces or missing tickets raise `NotFoundError`. Ticket reads allow OAuth tokens with the `read_tickets` scope as well as API keys. Every call has an `Async` counterpart returning `CompletableFuture`.
+
+`tickets.search` always sends `POST /tickets/search` with `{"filter_query": ...}` in the JSON body (defaulting to `[]` when omitted) and sends `page`, `per_page` (max 150), `order`, `order_by`/`sort`, `starting_after`, `created_since` and `updated_since` (Unix seconds) in the query string. `search()`, `search(Object filterQuery)`, `search(Map<String, ?> params)` and `search(Object filterQuery, Map<String, ?> params)` mirror `conversations.search`; `search(Map)` is the query-options overload. `nextPage()`, `nextPageAsync()` and `autoPagingIterable()` re-POST the snapshotted original body, never GET, stop on a repeated next link and end at an empty `{"tickets":{}}` object; a POST 503 is not retried. Ticket search allows OAuth `read_tickets` tokens, full API keys and read-only API keys through the server's POST allowlist. See the API reference for the [`filter_query` schema](https://developers.getgist.com/api/#search-tickets).
 
 ## Assets
 
@@ -746,7 +758,7 @@ while (true) {
 }
 ```
 
-Link following accepts relative links and absolute `http`/`https` links. Only the link's path and query are used, against the configured `baseUrl` scheme, host and port, so a token is never sent to a foreign host. Unparseable links and unsupported/opaque schemes raise base `Error` before any request. If a link path already starts with the configured base path prefix, that prefix is stripped before the path is resolved against `baseUrl`, so prefixes are not duplicated. Pagination calls on conversation search re-POST the original JSON body and never use GET.
+Link following accepts relative links and absolute `http`/`https` links. Only the link's path and query are used, against the configured `baseUrl` scheme, host and port, so a token is never sent to a foreign host. Unparseable links and unsupported/opaque schemes raise base `Error` before any request. If a link path already starts with the configured base path prefix, that prefix is stripped before the path is resolved against `baseUrl`, so prefixes are not duplicated. Pagination calls on conversation search and ticket search re-POST the original JSON body and never use GET.
 
 ### Conversations cursor
 
@@ -863,7 +875,7 @@ From the SDK checkout, with a JDK 11+ and Maven on `PATH`:
 mvn clean verify
 ```
 
-This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 144 operations in both synchronous and `Async` form and 470 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
+This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 145 operations in both synchronous and `Async` form and 472 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
 
 ```sh
 scripts/parity
