@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.verification.LoggedRequest;
+import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -43,7 +44,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
 
-/** Insight listing, retrieval, capture and editing, cases RES-389 through RES-396. */
+/** Insight listing, retrieval, capture, editing and transcript extraction, RES-389 to RES-400. */
 @ExtendWith(ExecutedCaseTracker.class)
 class InsightsTest {
   private static final String EXTERNAL_INSIGHT =
@@ -174,6 +175,38 @@ class InsightsTest {
       assertEquals("Bearer " + token, request.getHeader("Authorization"));
       assertEquals("application/json", request.getHeader("Accept"));
       assertFalse(request.containsHeader("Content-Type"));
+    }
+  }
+
+  private static void assertGetRequestsForToken(
+      String path, String token, int expectedCount) {
+    List<LoggedRequest> requests = server.findAll(getRequestedFor(urlEqualTo(path)));
+    int matched = 0;
+    for (LoggedRequest request : requests) {
+      assertEquals("application/json", request.getHeader("Accept"));
+      assertFalse(request.containsHeader("Content-Type"));
+      if (("Bearer " + token).equals(request.getHeader("Authorization"))) {
+        matched++;
+      }
+    }
+    assertEquals(expectedCount, matched);
+  }
+
+  private static boolean hasCause(Throwable failure, Class<? extends Throwable> expected) {
+    Throwable current = failure;
+    while (current != null) {
+      if (expected.isInstance(current)) {
+        return true;
+      }
+      current = current.getCause();
+    }
+    return false;
+  }
+
+  private static void assertNoSecrets(String diagnostic, String... secrets) {
+    assertNotNull(diagnostic);
+    for (String secret : secrets) {
+      assertFalse(diagnostic.contains(secret), "diagnostic leaked " + secret);
     }
   }
 
@@ -603,6 +636,508 @@ class InsightsTest {
   }
 
   @Test
+  @Tag("RES-397")
+  void extractSubmitsConfirmedOrderedTranscriptAndUnwrapsQueuedExtraction() throws Exception {
+    String payload =
+        "{\"request_id\":\"interview-42\",\"confirm\":true,\"messages\":["
+            + "{\"from\":\"teammate\",\"text\":\"We export every Friday.\"},"
+            + "{\"from\":\"customer\",\"text\":\"Need a calendar for me@example.org\"},"
+            + "{\"from\":\"assistant\",\"text\":\"I can share a sample.\"}]}";
+    String queued = "{\"status\":\"queued\"}";
+    server.stubFor(post(urlEqualTo("/insights/extractions"))
+        .withRequestBody(equalTo(payload))
+        .withHeader("Authorization", equalTo("Bearer " + TestSupport.TOKEN))
+        .withHeader("Content-Type", equalTo("application/json"))
+        .willReturn(aResponse().withStatus(200).withBody("{\"extraction\":" + queued + "}")));
+    List<Map<String, Object>> messages = List.of(
+        TestSupport.map("from", "teammate", "text", "We export every Friday."),
+        TestSupport.map("from", "customer", "text", "Need a calendar for me@example.org"),
+        TestSupport.map("from", "assistant", "text", "I can share a sample."));
+    List<Map<String, Object>> originalMessages = List.of(
+        new LinkedHashMap<>(messages.get(0)),
+        new LinkedHashMap<>(messages.get(1)),
+        new LinkedHashMap<>(messages.get(2)));
+    Map<String, Object> attrs = new LinkedHashMap<>();
+    attrs.put("request_id", "interview-42");
+    attrs.put("confirm", true);
+    attrs.put("messages", messages);
+    Map<String, Object> snapshot = new LinkedHashMap<>(attrs);
+    try (GistClient client = client()) {
+      for (boolean async : new boolean[] {false, true}) {
+        JsonNode result = async
+            ? await(client.insights().extractAsync(attrs))
+            : client.insights().extract(attrs);
+        assertJson(queued, result);
+        assertNull(result.get("extraction"));
+        assertEquals("queued", result.get("status").asText());
+      }
+    }
+    assertEquals(snapshot, attrs);
+    assertEquals(List.of("request_id", "confirm", "messages"), new ArrayList<>(attrs.keySet()));
+    assertEquals(3, attrs.size());
+    assertEquals("interview-42", attrs.get("request_id"));
+    assertEquals(true, attrs.get("confirm"));
+    assertEquals(originalMessages, messages);
+    List<LoggedRequest> requests = server.findAll(
+        postRequestedFor(urlEqualTo("/insights/extractions"))
+            .withHeader("Authorization", equalTo("Bearer " + TestSupport.TOKEN))
+            .withHeader("Content-Type", equalTo("application/json")));
+    assertEquals(2, requests.size());
+    for (LoggedRequest request : requests) {
+      assertEquals(payload, request.getBodyAsString());
+      JsonNode body = Json.parse(request.getBodyAsString());
+      assertEquals("interview-42", body.get("request_id").asText());
+      assertTrue(body.get("confirm").isBoolean());
+      assertTrue(body.get("confirm").asBoolean());
+      assertEquals(3, body.get("messages").size());
+      List<String> fromOrder = new ArrayList<>();
+      for (int i = 0; i < 3; i++) {
+        JsonNode message = body.get("messages").get(i);
+        assertEquals(2, message.size());
+        assertTrue(message.has("from"));
+        assertTrue(message.has("text"));
+        fromOrder.add(message.get("from").asText());
+      }
+      assertEquals(List.of("teammate", "customer", "assistant"), fromOrder);
+      assertEquals("Need a calendar for me@example.org",
+          body.get("messages").get(1).get("text").asText());
+    }
+    server.verify(2, anyRequestedFor(anyUrl()));
+    server.verify(0, getRequestedFor(anyUrl()));
+    assertNoQuery("/insights/extractions");
+  }
+
+  @Test
+  @Tag("RES-398")
+  void extractKeepsConfirmationAndCallerRequestIdExplicitAndSurfacesErrorsAndRetriesWithoutLeaks()
+      throws Exception {
+    String marker = "Need a calendar for me@example.org";
+    String messagesPayload =
+        "[{\"from\":\"teammate\",\"text\":\"We export every Friday.\"},"
+            + "{\"from\":\"customer\",\"text\":\"" + marker + "\"}]";
+    String missingConfirmPayload =
+        "{\"request_id\":\"interview-43\",\"messages\":" + messagesPayload + "}";
+    String falseConfirmPayload =
+        "{\"request_id\":\"interview-44\",\"confirm\":false,\"messages\":" + messagesPayload + "}";
+    String noRequestIdPayload = "{\"confirm\":true,\"messages\":" + messagesPayload + "}";
+    String validPayload =
+        "{\"request_id\":\"interview-45\",\"confirm\":true,\"messages\":" + messagesPayload + "}";
+    String conflictPayload =
+        "{\"request_id\":\"interview-45\",\"confirm\":true,"
+            + "\"messages\":[{\"from\":\"customer\",\"text\":\"Other transcript\"}]}";
+    String retryPayload =
+        "{\"request_id\":\"retry-1\",\"confirm\":true,\"messages\":" + messagesPayload + "}";
+    String failedPayload =
+        "{\"request_id\":\"fail-1\",\"confirm\":true,\"messages\":" + messagesPayload + "}";
+    String timeoutPayload =
+        "{\"request_id\":\"timeout-1\",\"confirm\":true,\"messages\":" + messagesPayload + "}";
+    String conflict =
+        "{\"errors\":[{\"code\":\"not_unique\",\"field\":\"request_id\",\"value\":null,"
+            + "\"message\":\"Request already used\"}]}";
+    String unavailable = "{\"status\":\"error\",\"errors\":\"Unavailable\"}";
+    String completed =
+        "{\"status\":\"completed\",\"candidates\":[{\"quote\":\"Need a calendar\"}]}";
+    List<Map<String, Object>> messages = List.of(
+        TestSupport.map("from", "teammate", "text", "We export every Friday."),
+        TestSupport.map("from", "customer", "text", marker));
+    List<Map<String, Object>> originalMessages = List.of(
+        new LinkedHashMap<>(messages.get(0)),
+        new LinkedHashMap<>(messages.get(1)));
+    Map<String, Object> missingConfirm = new LinkedHashMap<>();
+    missingConfirm.put("request_id", "interview-43");
+    missingConfirm.put("messages", messages);
+    Map<String, Object> falseConfirm = new LinkedHashMap<>();
+    falseConfirm.put("request_id", "interview-44");
+    falseConfirm.put("confirm", false);
+    falseConfirm.put("messages", messages);
+    Map<String, Object> noRequestId = new LinkedHashMap<>();
+    noRequestId.put("confirm", true);
+    noRequestId.put("messages", messages);
+    Map<String, Object> validAttrs = new LinkedHashMap<>();
+    validAttrs.put("request_id", "interview-45");
+    validAttrs.put("confirm", true);
+    validAttrs.put("messages", messages);
+    Map<String, Object> conflictAttrs = new LinkedHashMap<>();
+    conflictAttrs.put("request_id", "interview-45");
+    conflictAttrs.put("confirm", true);
+    conflictAttrs.put(
+        "messages", List.of(TestSupport.map("from", "customer", "text", "Other transcript")));
+    Map<String, Object> retryAttrs = new LinkedHashMap<>();
+    retryAttrs.put("request_id", "retry-1");
+    retryAttrs.put("confirm", true);
+    retryAttrs.put("messages", messages);
+    Map<String, Object> failedAttrs = new LinkedHashMap<>();
+    failedAttrs.put("request_id", "fail-1");
+    failedAttrs.put("confirm", true);
+    failedAttrs.put("messages", messages);
+    Map<String, Object> timeoutAttrs = new LinkedHashMap<>();
+    timeoutAttrs.put("request_id", "timeout-1");
+    timeoutAttrs.put("confirm", true);
+    timeoutAttrs.put("messages", messages);
+
+    for (boolean async : new boolean[] {false, true}) {
+      server.resetAll();
+      for (String invalidPayload : new String[] {
+          missingConfirmPayload, falseConfirmPayload, noRequestIdPayload}) {
+        server.stubFor(post(urlEqualTo("/insights/extractions"))
+            .withRequestBody(equalTo(invalidPayload))
+            .willReturn(aResponse().withStatus(422).withBody(INVALID_RECORD)));
+      }
+      server.stubFor(post(urlEqualTo("/insights/extractions"))
+          .withRequestBody(equalTo(validPayload))
+          .withHeader("Authorization", equalTo("Bearer " + READ_ONLY))
+          .willReturn(aResponse().withStatus(403).withBody(READ_ONLY_ERROR)));
+      server.stubFor(post(urlEqualTo("/insights/extractions"))
+          .withRequestBody(equalTo(conflictPayload))
+          .willReturn(aResponse().withStatus(409).withBody(conflict)));
+      String retryScenario = "insights-extract-429-" + async;
+      server.stubFor(post(urlEqualTo("/insights/extractions"))
+          .withRequestBody(equalTo(retryPayload))
+          .inScenario(retryScenario)
+          .whenScenarioStateIs(STARTED)
+          .willSetStateTo("done")
+          .willReturn(aResponse().withStatus(429)
+              .withBody("{\"message\":\"Too many requests\"}")));
+      server.stubFor(post(urlEqualTo("/insights/extractions"))
+          .withRequestBody(equalTo(retryPayload))
+          .inScenario(retryScenario)
+          .whenScenarioStateIs("done")
+          .willReturn(aResponse().withStatus(200)
+              .withBody("{\"extraction\":" + completed + "}")));
+      server.stubFor(post(urlEqualTo("/insights/extractions"))
+          .withRequestBody(equalTo(failedPayload))
+          .willReturn(aResponse().withStatus(503).withBody(unavailable)));
+
+      TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+      try (GistClient client = client();
+          GistClient retrying = client(TestSupport.TOKEN, 2, pause);
+          GistClient readOnly = client(READ_ONLY, 0, pause)) {
+        for (Map<String, Object> invalidAttrs
+            : List.of(missingConfirm, falseConfirm, noRequestId)) {
+          Throwable failure = callFailure(
+              async,
+              () -> client.insights().extract(invalidAttrs),
+              () -> client.insights().extractAsync(invalidAttrs));
+          assertApiError(
+              failure, UnprocessableEntityError.class, 422, "invalid_record",
+              "Invalid Feedback parameters", INVALID_RECORD);
+          assertNoSecrets(failure.getMessage(), marker, TestSupport.TOKEN);
+        }
+
+        Throwable readOnlyFailure = callFailure(
+            async,
+            () -> readOnly.insights().extract(validAttrs),
+            () -> readOnly.insights().extractAsync(validAttrs));
+        assertApiError(
+            readOnlyFailure, PermissionError.class, 403, "action_forbidden",
+            "This API key is read only", READ_ONLY_ERROR);
+        assertNoSecrets(readOnlyFailure.getMessage(), marker, READ_ONLY, TestSupport.TOKEN);
+
+        Throwable conflictFailure = callFailure(
+            async,
+            () -> retrying.insights().extract(conflictAttrs),
+            () -> retrying.insights().extractAsync(conflictAttrs));
+        assertApiError(
+            conflictFailure, ApiError.class, 409, "not_unique",
+            "Request already used", conflict);
+        ApiError conflictError = (ApiError) conflictFailure;
+        assertEquals(1, conflictError.getErrors().size());
+        assertEquals("request_id", conflictError.getErrors().get(0).get("field").asText());
+        assertTrue(conflictError.getErrors().get(0).get("value").isNull());
+        assertNoSecrets(conflictError.getMessage(), marker, TestSupport.TOKEN);
+        assertTrue(pause.delays.isEmpty());
+
+        JsonNode retried = async
+            ? await(retrying.insights().extractAsync(retryAttrs))
+            : retrying.insights().extract(retryAttrs);
+        assertJson(completed, retried);
+        assertNull(retried.get("extraction"));
+        assertEquals("completed", retried.get("status").asText());
+        assertEquals(1, retried.get("candidates").size());
+        assertEquals(1, pause.delays.size());
+        assertEquals(Duration.ofSeconds(1), pause.delays.get(0));
+        pause.clear();
+
+        Throwable failedFailure = callFailure(
+            async,
+            () -> retrying.insights().extract(failedAttrs),
+            () -> retrying.insights().extractAsync(failedAttrs));
+        ServerError failedError = assertInstanceOf(ServerError.class, failedFailure);
+        assertEquals(Integer.valueOf(503), failedError.getStatus());
+        assertEquals("Unavailable", failedError.getMessage());
+        assertEquals(unavailable, failedError.getBody());
+        assertTrue(pause.delays.isEmpty());
+        assertNoSecrets(failedError.getMessage(), marker, TestSupport.TOKEN);
+
+        assertNoSecrets(client.toString(), marker, TestSupport.TOKEN, READ_ONLY);
+        assertNoSecrets(retrying.toString(), marker, TestSupport.TOKEN, READ_ONLY);
+        assertNoSecrets(readOnly.toString(), marker, TestSupport.TOKEN, READ_ONLY);
+        assertNoSecrets(client.insights().toString(), marker, TestSupport.TOKEN, READ_ONLY);
+      }
+      TestSupport.RecordingPause timeoutPause = new TestSupport.RecordingPause();
+      try (LocalHttpFixture fixture = LocalHttpFixture.stallHeaders()) {
+        try (GistClient timeoutClient =
+            TestSupport.clientBuilder(fixture.baseUrl(), 2, timeoutPause)
+                .readTimeout(Duration.ofMillis(150))
+                .build()) {
+          Throwable timeoutFailure = callFailure(
+              async,
+              () -> timeoutClient.insights().extract(timeoutAttrs),
+              () -> timeoutClient.insights().extractAsync(timeoutAttrs));
+          ConnectionError timeoutError = assertInstanceOf(ConnectionError.class, timeoutFailure);
+          assertNotNull(timeoutError.getCause());
+          assertTrue(
+              hasCause(timeoutError, SocketTimeoutException.class),
+              String.valueOf(timeoutError.getCause()));
+          assertNoSecrets(timeoutError.getMessage(), marker, TestSupport.TOKEN);
+          assertTrue(timeoutPause.delays.isEmpty());
+        }
+        assertEquals(1, fixture.connectionCount());
+        assertEquals(1, fixture.requests().size());
+        assertTrue(fixture.requests().get(0).startsWith("POST /insights/extractions "));
+      }
+
+      for (String invalidPayload : new String[] {
+          missingConfirmPayload, falseConfirmPayload, noRequestIdPayload}) {
+        server.verify(1, postRequestedFor(urlEqualTo("/insights/extractions"))
+            .withRequestBody(equalTo(invalidPayload))
+            .withHeader("Content-Type", equalTo("application/json"))
+            .withHeader("Authorization", equalTo("Bearer " + TestSupport.TOKEN)));
+      }
+      server.verify(1, postRequestedFor(urlEqualTo("/insights/extractions"))
+          .withRequestBody(equalTo(validPayload))
+          .withHeader("Content-Type", equalTo("application/json"))
+          .withHeader("Authorization", equalTo("Bearer " + READ_ONLY)));
+      server.verify(1, postRequestedFor(urlEqualTo("/insights/extractions"))
+          .withRequestBody(equalTo(conflictPayload))
+          .withHeader("Content-Type", equalTo("application/json"))
+          .withHeader("Authorization", equalTo("Bearer " + TestSupport.TOKEN)));
+      server.verify(2, postRequestedFor(urlEqualTo("/insights/extractions"))
+          .withRequestBody(equalTo(retryPayload))
+          .withHeader("Content-Type", equalTo("application/json"))
+          .withHeader("Authorization", equalTo("Bearer " + TestSupport.TOKEN)));
+      server.verify(1, postRequestedFor(urlEqualTo("/insights/extractions"))
+          .withRequestBody(equalTo(failedPayload))
+          .withHeader("Content-Type", equalTo("application/json"))
+          .withHeader("Authorization", equalTo("Bearer " + TestSupport.TOKEN)));
+      server.verify(8, anyRequestedFor(anyUrl()));
+      server.verify(0, getRequestedFor(anyUrl()));
+      assertNoQuery("/insights/extractions");
+      assertFalse(missingConfirm.containsKey("confirm"));
+      assertEquals(Boolean.FALSE, falseConfirm.get("confirm"));
+      assertFalse(noRequestId.containsKey("request_id"));
+      assertEquals(originalMessages, messages);
+    }
+    assertEquals(2, missingConfirm.size());
+    assertEquals(3, falseConfirm.size());
+    assertEquals(2, noRequestId.size());
+    assertEquals("interview-45", validAttrs.get("request_id"));
+    assertEquals(Boolean.TRUE, validAttrs.get("confirm"));
+  }
+
+  @Test
+  @Tag("RES-399")
+  void extractionFetchesOpaqueRequestIdStatesAndUnwrapsExtractionEnvelope() throws Exception {
+    String opaquePath = "/insights/extractions/interview%2F42%20%2B%40%2Ev1";
+    String completedPath = "/insights/extractions/interview-42";
+    String failedPath = "/insights/extractions/failed-42";
+    String running = "{\"status\":\"running\",\"candidates\":[]}";
+    String completed =
+        "{\"status\":\"completed\",\"candidates\":[{\"quote\":\"Need a calendar\","
+            + "\"from\":\"customer\"}]}";
+    String failed = "{\"status\":\"failed\",\"error\":\"outcome_unknown\"}";
+    server.stubFor(get(urlEqualTo(opaquePath))
+        .willReturn(aResponse().withStatus(200)
+            .withBody("{\"extraction\":" + running + "}")));
+    server.stubFor(get(urlEqualTo(completedPath))
+        .willReturn(aResponse().withStatus(200)
+            .withBody("{\"extraction\":" + completed + "}")));
+    server.stubFor(get(urlEqualTo(failedPath))
+        .willReturn(aResponse().withStatus(200)
+            .withBody("{\"extraction\":" + failed + "}")));
+    try (GistClient client = client()) {
+      for (boolean async : new boolean[] {false, true}) {
+        JsonNode runningResult = async
+            ? await(client.insights().extractionAsync("interview/42 +@.v1"))
+            : client.insights().extraction("interview/42 +@.v1");
+        assertJson(running, runningResult);
+        assertNull(runningResult.get("extraction"));
+        assertEquals("running", runningResult.get("status").asText());
+        assertTrue(runningResult.get("candidates").isArray());
+        assertEquals(0, runningResult.get("candidates").size());
+
+        JsonNode completedResult = async
+            ? await(client.insights().extractionAsync("interview-42"))
+            : client.insights().extraction("interview-42");
+        assertJson(completed, completedResult);
+        assertNull(completedResult.get("extraction"));
+        assertEquals("completed", completedResult.get("status").asText());
+        assertEquals("Need a calendar",
+            completedResult.get("candidates").get(0).get("quote").asText());
+        assertEquals("customer",
+            completedResult.get("candidates").get(0).get("from").asText());
+
+        JsonNode failedResult = async
+            ? await(client.insights().extractionAsync("failed-42"))
+            : client.insights().extraction("failed-42");
+        assertJson(failed, failedResult);
+        assertNull(failedResult.get("extraction"));
+        assertEquals("failed", failedResult.get("status").asText());
+        assertEquals("outcome_unknown", failedResult.get("error").asText());
+      }
+    }
+    assertGetRequests(opaquePath, TestSupport.TOKEN, 2);
+    assertGetRequests(completedPath, TestSupport.TOKEN, 2);
+    assertGetRequests(failedPath, TestSupport.TOKEN, 2);
+    server.verify(6, anyRequestedFor(anyUrl()));
+    server.verify(0, postRequestedFor(anyUrl()));
+    assertNoQuery(opaquePath);
+    assertNoQuery(completedPath);
+    assertNoQuery(failedPath);
+  }
+
+  @Test
+  @Tag("RES-400")
+  void extractionScopesResultsToSameFullKeyAndSurfacesPermissionMissingValidationAndRetryRules()
+      throws Exception {
+    String sharedPath = "/insights/extractions/shared-42";
+    String invalidPath = "/insights/extractions/bad%2Eid";
+    String oauthPath = "/insights/extractions/oauth-42";
+    String retryPath = "/insights/extractions/retry-42";
+    String completed =
+        "{\"status\":\"completed\",\"candidates\":[{\"quote\":\"Need a calendar\"}]}";
+    String queued = "{\"status\":\"queued\"}";
+    String missing =
+        "{\"errors\":[{\"code\":\"not_found\",\"field\":null,\"value\":null,"
+            + "\"message\":\"Couldn't find InsightExtraction\"}]}";
+    String unavailable = "{\"status\":\"error\",\"errors\":\"Unavailable\"}";
+    String authentication =
+        "{\"errors\":[{\"code\":\"authentication_failed\","
+            + "\"message\":\"Invalid access token\"}]}";
+    String otherToken = "other-full-key";
+    String oauthToken = "oauth-no-extraction";
+
+    for (boolean async : new boolean[] {false, true}) {
+      server.resetAll();
+      server.stubFor(get(urlEqualTo(sharedPath))
+          .withHeader("Authorization", equalTo("Bearer " + TestSupport.TOKEN))
+          .willReturn(aResponse().withStatus(200)
+              .withBody("{\"extraction\":" + completed + "}")));
+      server.stubFor(get(urlEqualTo(sharedPath))
+          .withHeader("Authorization", equalTo("Bearer " + READ_ONLY))
+          .willReturn(aResponse().withStatus(403).withBody(FORBIDDEN)));
+      server.stubFor(get(urlEqualTo(sharedPath))
+          .withHeader("Authorization", equalTo("Bearer " + otherToken))
+          .willReturn(aResponse().withStatus(404).withBody(missing)));
+      server.stubFor(get(urlEqualTo(invalidPath))
+          .withHeader("Authorization", equalTo("Bearer " + TestSupport.TOKEN))
+          .willReturn(aResponse().withStatus(422).withBody(INVALID_RECORD)));
+      server.stubFor(get(urlEqualTo(oauthPath))
+          .withHeader("Authorization", equalTo("Bearer " + oauthToken))
+          .willReturn(aResponse().withStatus(401).withBody(authentication)));
+      String retryScenario = "insights-extraction-503-" + async;
+      server.stubFor(get(urlEqualTo(retryPath))
+          .withHeader("Authorization", equalTo("Bearer " + TestSupport.TOKEN))
+          .inScenario(retryScenario)
+          .whenScenarioStateIs(STARTED)
+          .willSetStateTo("done")
+          .willReturn(aResponse().withStatus(503).withBody(unavailable)));
+      server.stubFor(get(urlEqualTo(retryPath))
+          .withHeader("Authorization", equalTo("Bearer " + TestSupport.TOKEN))
+          .inScenario(retryScenario)
+          .whenScenarioStateIs("done")
+          .willReturn(aResponse().withStatus(200)
+              .withBody("{\"extraction\":" + queued + "}")));
+
+      TestSupport.RecordingPause pause = new TestSupport.RecordingPause();
+      try (GistClient client = client();
+          GistClient retrying = client(TestSupport.TOKEN, 2, pause);
+          GistClient readOnly = client(READ_ONLY, 0, pause);
+          GistClient other = client(otherToken, 0, pause);
+          GistClient oauth = client(oauthToken, 0, pause)) {
+        JsonNode found = async
+            ? await(client.insights().extractionAsync("shared-42"))
+            : client.insights().extraction("shared-42");
+        assertJson(completed, found);
+        assertNull(found.get("extraction"));
+        assertEquals("completed", found.get("status").asText());
+        assertEquals(1, found.get("candidates").size());
+
+        Throwable readOnlyFailure = callFailure(
+            async,
+            () -> readOnly.insights().extraction("shared-42"),
+            () -> readOnly.insights().extractionAsync("shared-42"));
+        assertApiError(
+            readOnlyFailure, PermissionError.class, 403, "action_forbidden",
+            "Feedback access denied", FORBIDDEN);
+        assertNoSecrets(readOnlyFailure.getMessage(), READ_ONLY, TestSupport.TOKEN);
+
+        Throwable otherFailure = callFailure(
+            async,
+            () -> other.insights().extraction("shared-42"),
+            () -> other.insights().extractionAsync("shared-42"));
+        assertApiError(
+            otherFailure, NotFoundError.class, 404, "not_found",
+            "Couldn't find InsightExtraction", missing);
+        NotFoundError otherError = (NotFoundError) otherFailure;
+        assertTrue(otherError.getErrors().get(0).get("field").isNull());
+        assertTrue(otherError.getErrors().get(0).get("value").isNull());
+        assertNoSecrets(otherFailure.getMessage(), otherToken, TestSupport.TOKEN);
+
+        Throwable invalidFailure = callFailure(
+            async,
+            () -> client.insights().extraction("bad.id"),
+            () -> client.insights().extractionAsync("bad.id"));
+        assertApiError(
+            invalidFailure, UnprocessableEntityError.class, 422, "invalid_record",
+            "Invalid Feedback parameters", INVALID_RECORD);
+
+        Throwable oauthFailure = callFailure(
+            async,
+            () -> oauth.insights().extraction("oauth-42"),
+            () -> oauth.insights().extractionAsync("oauth-42"));
+        assertApiError(
+            oauthFailure, AuthenticationError.class, 401, "authentication_failed",
+            "Invalid access token", authentication);
+        assertNoSecrets(oauthFailure.getMessage(), oauthToken);
+
+        JsonNode retried = async
+            ? await(retrying.insights().extractionAsync("retry-42"))
+            : retrying.insights().extraction("retry-42");
+        assertJson(queued, retried);
+        assertNull(retried.get("extraction"));
+        assertEquals("queued", retried.get("status").asText());
+        assertEquals(1, pause.delays.size());
+        assertEquals(Duration.ofMillis(500), pause.delays.get(0));
+
+        assertNoSecrets(client.toString(), TestSupport.TOKEN, READ_ONLY, otherToken, oauthToken);
+        assertNoSecrets(retrying.toString(), TestSupport.TOKEN, READ_ONLY, otherToken, oauthToken);
+        assertNoSecrets(readOnly.toString(), TestSupport.TOKEN, READ_ONLY, otherToken, oauthToken);
+        assertNoSecrets(other.toString(), TestSupport.TOKEN, READ_ONLY, otherToken, oauthToken);
+        assertNoSecrets(oauth.toString(), TestSupport.TOKEN, READ_ONLY, otherToken, oauthToken);
+        assertNoSecrets(
+            client.insights().toString(), TestSupport.TOKEN, READ_ONLY, otherToken, oauthToken);
+      }
+      assertGetRequestsForToken(sharedPath, TestSupport.TOKEN, 1);
+      assertGetRequestsForToken(sharedPath, READ_ONLY, 1);
+      assertGetRequestsForToken(sharedPath, otherToken, 1);
+      assertGetRequestsForToken(invalidPath, TestSupport.TOKEN, 1);
+      assertGetRequestsForToken(oauthPath, oauthToken, 1);
+      assertGetRequestsForToken(retryPath, TestSupport.TOKEN, 2);
+      server.verify(3, getRequestedFor(urlEqualTo(sharedPath)));
+      server.verify(1, getRequestedFor(urlEqualTo(invalidPath)));
+      server.verify(1, getRequestedFor(urlEqualTo(oauthPath)));
+      server.verify(2, getRequestedFor(urlEqualTo(retryPath)));
+      server.verify(7, anyRequestedFor(anyUrl()));
+      server.verify(0, postRequestedFor(anyUrl()));
+      assertNoQuery(sharedPath);
+      assertNoQuery(invalidPath);
+      assertNoQuery(oauthPath);
+      assertNoQuery(retryPath);
+    }
+  }
+
+  @Test
   void exposesStableInsightsResourceWithoutLeakingCredentials() {
     try (GistClient client = GistClient.builder()
         .accessToken("secret-token-value")
@@ -643,6 +1178,20 @@ class InsightsTest {
               () -> client.insights().update(invalid, TestSupport.map("kind", "asked")),
               () -> client.insights().updateAsync(invalid, TestSupport.map("kind", "asked")),
               "id is invalid");
+        }
+        for (Object invalid : new Object[] {null, "", " "}) {
+          assertLocalFailure(
+              async,
+              () -> client.insights().extraction(invalid),
+              () -> client.insights().extractionAsync(invalid),
+              "request_id is required");
+        }
+        for (String invalid : new String[] {".", ".."}) {
+          assertLocalFailure(
+              async,
+              () -> client.insights().extraction(invalid),
+              () -> client.insights().extractionAsync(invalid),
+              "request_id is invalid");
         }
       }
     }

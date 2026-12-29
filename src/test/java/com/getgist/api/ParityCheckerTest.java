@@ -127,6 +127,9 @@ class ParityCheckerTest {
     assertOperation(discovery, "insights.find", "com.getgist.api.Insights", "find", 1);
     assertOperation(discovery, "insights.create", "com.getgist.api.Insights", "create", 1);
     assertOperation(discovery, "insights.update", "com.getgist.api.Insights", "update", 1);
+    assertOperation(discovery, "insights.extract", "com.getgist.api.Insights", "extract", 1);
+    assertOperation(
+        discovery, "insights.extraction", "com.getgist.api.Insights", "extraction", 1);
     assertOperation(
         discovery, "conversations.convert_to_ticket", "com.getgist.api.Conversations",
         "convertToTicket", 1);
@@ -156,7 +159,7 @@ class ParityCheckerTest {
     String report = result.render();
     assertTrue(report.contains("PARITY OK"), report);
     assertTrue(
-        report.contains("SUMMARY: operations=173/173 sync, 173/173 async; cases=528/528"),
+        report.contains("SUMMARY: operations=175/175 sync, 175/175 async; cases=532/532"),
         report);
     assertTrue(report.contains("contacts.list | class=com.getgist.api.Contacts"), report);
     assertTrue(report.contains("CORE-001 | tests=case_CORE_001()"), report);
@@ -207,6 +210,23 @@ class ParityCheckerTest {
         untestedOperation.render().contains("untested operation mapping: contacts.list"),
         untestedOperation.render());
 
+    ObjectNode missingExtractionMapping = loadManifestNode();
+    ((ObjectNode) missingExtractionMapping.get("operation_tests")).remove("insights.extraction");
+    Path extractionManifest = tempDir.resolve("missing-extraction-mapping-manifest.json");
+    Path extractionExecuted = tempDir.resolve("missing-extraction-mapping-executed.json");
+    writeJson(extractionManifest, missingExtractionMapping);
+    writeJson(extractionExecuted, validExecuted(missingExtractionMapping));
+    ParityChecker.Result untestedExtraction =
+        ParityChecker.check(
+            projectRoot(),
+            projectRoot().resolve("target").resolve("classes"),
+            extractionManifest,
+            extractionExecuted,
+            null);
+    assertTrue(
+        untestedExtraction.render().contains("untested operation mapping: insights.extraction"),
+        untestedExtraction.render());
+
     ObjectNode incompleteManifest = loadManifestNode();
     ArrayNode cases = (ArrayNode) incompleteManifest.get("cases");
     for (int i = cases.size() - 1; i >= 0; i--) {
@@ -234,7 +254,7 @@ class ParityCheckerTest {
     for (String missingCase :
         new String[] {
           "RES-320", "RES-328", "RES-338", "RES-340", "RES-346", "RES-354", "RES-362",
-          "RES-374", "RES-380", "RES-388", "RES-396"
+          "RES-374", "RES-380", "RES-388", "RES-396", "RES-400"
         }) {
       ObjectNode manifest = loadManifestNode();
       ArrayNode cases = (ArrayNode) manifest.get("cases");
@@ -264,7 +284,7 @@ class ParityCheckerTest {
     ArrayNode replacedCases = (ArrayNode) replaced.get("cases");
     for (int i = replacedCases.size() - 1; i >= 0; i--) {
       if ("RES-320".equals(replacedCases.get(i).asText())) {
-        replacedCases.set(i, "RES-397");
+        replacedCases.set(i, "RES-401");
       }
     }
     Path replacedManifest = tempDir.resolve("replaced-slice-manifest.json");
@@ -280,7 +300,7 @@ class ParityCheckerTest {
             null);
     assertFalse(replacedResult.ok, replacedResult.render());
     assertTrue(replacedResult.render().contains("RES-320"), replacedResult.render());
-    assertTrue(replacedResult.render().contains("unexpected cases: RES-397"), replacedResult.render());
+    assertTrue(replacedResult.render().contains("unexpected cases: RES-401"), replacedResult.render());
   }
 
   @Test
@@ -948,13 +968,16 @@ class ParityCheckerTest {
             + " public Object find(Object id) { return null; }"
             + " public Object create(java.util.Map<String, ?> attrs) { return null; }"
             + " public Object update(Object id, java.util.Map<String, ?> attrs) {"
-            + " return null; } }";
+            + " return null; }"
+            + " public Object extract(java.util.Map<String, ?> attrs) { return null; }"
+            + " public Object extraction(Object requestId) { return null; } }";
     Path insightsClasses =
         compileFixture(
             tempDir.resolve("missing-insights-async"),
             mapOf("GistClient", insightsClient, "Insights", syncOnlyInsights));
     List<String> insightsOperations = List.of(
-        "insights.list", "insights.find", "insights.create", "insights.update");
+        "insights.list", "insights.find", "insights.create", "insights.update",
+        "insights.extract", "insights.extraction");
     ParityChecker.DiscoveryResult missingInsightsAsync =
         ParityChecker.discoverOperations(insightsClasses, insightsOperations);
     String missingInsightsReport = missingInsightsAsync.render();
@@ -966,6 +989,10 @@ class ParityCheckerTest {
     assertTrue(missingInsightsReport.contains("createAsync"), missingInsightsReport);
     assertTrue(missingInsightsReport.contains("insights.update"), missingInsightsReport);
     assertTrue(missingInsightsReport.contains("updateAsync"), missingInsightsReport);
+    assertTrue(missingInsightsReport.contains("insights.extract"), missingInsightsReport);
+    assertTrue(missingInsightsReport.contains("extractAsync"), missingInsightsReport);
+    assertTrue(missingInsightsReport.contains("insights.extraction"), missingInsightsReport);
+    assertTrue(missingInsightsReport.contains("extractionAsync"), missingInsightsReport);
 
     String mismatchedInsights =
         "package com.getgist.api; public class Insights {"
@@ -982,7 +1009,13 @@ class ParityCheckerTest {
             + " public Object update(Object id, java.util.Map<String, ?> attrs) {"
             + " return null; }"
             + " public java.util.concurrent.CompletableFuture<Object> updateAsync("
-            + "Object id) { return null; } }";
+            + "Object id) { return null; }"
+            + " public Object extract(java.util.Map<String, ?> attrs) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> extractAsync("
+            + "Object attrs) { return null; }"
+            + " public Object extraction(Object requestId) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> extractionAsync() {"
+            + " return null; } }";
     Path insightsMismatchClasses =
         compileFixture(
             tempDir.resolve("mismatched-insights"),
@@ -994,6 +1027,8 @@ class ParityCheckerTest {
     assertTrue(mismatchedInsightsReport.contains("insights.find"), mismatchedInsightsReport);
     assertTrue(mismatchedInsightsReport.contains("insights.create"), mismatchedInsightsReport);
     assertTrue(mismatchedInsightsReport.contains("insights.update"), mismatchedInsightsReport);
+    assertTrue(mismatchedInsightsReport.contains("insights.extract"), mismatchedInsightsReport);
+    assertTrue(mismatchedInsightsReport.contains("insights.extraction"), mismatchedInsightsReport);
     assertTrue(
         mismatchedInsightsReport.contains("overload parity mismatch"),
         mismatchedInsightsReport);

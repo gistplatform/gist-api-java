@@ -1,5 +1,5 @@
 {
-  "contract_sha256": "baf536baa7f82da570548a9fe861ed074229261b309b332bd8268007a53d5f70",
+  "contract_sha256": "7ec04712878cc7f7872d26d090805a01939a67311894be7ac5148a073818b49d",
   "operations": [
     "client.token_info",
     "contacts.list",
@@ -173,7 +173,9 @@
     "insights.list",
     "insights.find",
     "insights.create",
-    "insights.update"
+    "insights.update",
+    "insights.extract",
+    "insights.extraction"
   ],
   "cases": [
     "CORE-001",
@@ -703,7 +705,11 @@
     "RES-393",
     "RES-394",
     "RES-395",
-    "RES-396"
+    "RES-396",
+    "RES-397",
+    "RES-398",
+    "RES-399",
+    "RES-400"
   ],
   "operation_tests": {
     "client.token_info": [
@@ -1224,6 +1230,12 @@
     ],
     "insights.update": [
       "InsightsTest::updatePatchesExternalInsightFieldsAndUnwrapsInsightEnvelope"
+    ],
+    "insights.extract": [
+      "InsightsTest::extractSubmitsConfirmedOrderedTranscriptAndUnwrapsQueuedExtraction"
+    ],
+    "insights.extraction": [
+      "InsightsTest::extractionFetchesOpaqueRequestIdStatesAndUnwrapsExtractionEnvelope"
     ]
   }
 }

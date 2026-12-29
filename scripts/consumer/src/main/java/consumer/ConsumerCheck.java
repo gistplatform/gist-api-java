@@ -59,6 +59,8 @@ public final class ConsumerCheck {
     AtomicInteger insightFinds = new AtomicInteger();
     AtomicInteger insightCreates = new AtomicInteger();
     AtomicInteger insightUpdates = new AtomicInteger();
+    AtomicInteger insightExtractions = new AtomicInteger();
+    AtomicInteger insightExtractionFetches = new AtomicInteger();
     String insightResponse =
         "{\"insight\":{\"id\":42,\"origin\":\"external\",\"quote\":\"Export all results\","
             + "\"kind\":\"asked\",\"said_at\":\"2026-12-01T09:00:00.000Z\","
@@ -74,6 +76,10 @@ public final class ConsumerCheck {
             + "\"external_id\":\"case-12\",\"conversation_id\":null,"
             + "\"message_id\":null,\"quote_start\":null,\"quote_length\":null,"
             + "\"idea_id\":null,\"contact_id\":9,\"found_by_ai\":false}}";
+    String extractionResponse = "{\"extraction\":{\"status\":\"queued\"}}";
+    String completedExtractionResponse =
+        "{\"extraction\":{\"status\":\"completed\","
+            + "\"candidates\":[{\"quote\":\"Need a calendar\"}]}}";
     String updatedIssuesResponse =
         "{\"issues\":[{\"id\":7,\"provider\":\"linear\",\"identifier\":\"ENG-7\","
             + "\"title\":\"Export reports\","
@@ -493,6 +499,31 @@ public final class ConsumerCheck {
                 + "\"total_count\":1,\"pages\":{}}");
       } else {
         respond(exchange, 404, "{\"errors\":[\"unexpected insights request\"]}");
+      }
+    });
+    server.createContext("/insights/extractions/interview-42", exchange -> {
+      if ("GET".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null) {
+        insightExtractionFetches.incrementAndGet();
+        respond(exchange, 200, completedExtractionResponse);
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected extraction request\"]}");
+      }
+    });
+    server.createContext("/insights/extractions", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      String expected =
+          "{\"request_id\":\"interview-42\",\"confirm\":true,\"messages\":["
+              + "{\"from\":\"teammate\",\"text\":\"We export every Friday.\"},"
+              + "{\"from\":\"customer\",\"text\":\"Need a calendar.\"}]}";
+      if ("POST".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && expected.equals(body)) {
+        insightExtractions.incrementAndGet();
+        respond(exchange, 200, extractionResponse);
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected extraction submit\"]}");
       }
     });
     server.start();
@@ -968,12 +999,47 @@ public final class ConsumerCheck {
             "insights.updateAsync returned " + correctedInsightAsync);
         check(insightUpdates.get() == 2,
             "expected two PATCH /insights/42 requests, got " + insightUpdates.get());
+        Map<String, Object> firstMessage = new LinkedHashMap<>();
+        firstMessage.put("from", "teammate");
+        firstMessage.put("text", "We export every Friday.");
+        Map<String, Object> secondMessage = new LinkedHashMap<>();
+        secondMessage.put("from", "customer");
+        secondMessage.put("text", "Need a calendar.");
+        Map<String, Object> extractInsight = new LinkedHashMap<>();
+        extractInsight.put("request_id", "interview-42");
+        extractInsight.put("confirm", true);
+        extractInsight.put("messages", List.of(firstMessage, secondMessage));
+        JsonNode extractedInsight = client.insights().extract(extractInsight);
+        check("queued".equals(extractedInsight.path("status").asText())
+                && !extractedInsight.has("extraction"),
+            "insights.extract returned " + extractedInsight);
+        JsonNode extractedInsightAsync = client.insights().extractAsync(extractInsight)
+            .get(5, TimeUnit.SECONDS);
+        check("queued".equals(extractedInsightAsync.path("status").asText())
+                && !extractedInsightAsync.has("extraction"),
+            "insights.extractAsync returned " + extractedInsightAsync);
+        check(insightExtractions.get() == 2,
+            "expected two POST /insights/extractions requests, got " + insightExtractions.get());
+        JsonNode fetchedExtraction = client.insights().extraction("interview-42");
+        check("completed".equals(fetchedExtraction.path("status").asText())
+                && fetchedExtraction.path("candidates").size() == 1
+                && !fetchedExtraction.has("extraction"),
+            "insights.extraction returned " + fetchedExtraction);
+        JsonNode fetchedExtractionAsync = client.insights().extractionAsync("interview-42")
+            .get(5, TimeUnit.SECONDS);
+        check("completed".equals(fetchedExtractionAsync.path("status").asText())
+                && fetchedExtractionAsync.path("candidates").size() == 1
+                && !fetchedExtractionAsync.has("extraction"),
+            "insights.extractionAsync returned " + fetchedExtractionAsync);
+        check(insightExtractionFetches.get() == 2,
+            "expected two GET /insights/extractions/interview-42 requests, got "
+                + insightExtractionFetches.get());
       }
       System.out.println("CONSUMER CHECK OK: id=123 sync/async, ticket reads, search, writes, "
           + "activity, linking and deletion, ideas reads, writes and reviewed status changes, "
           + "idea issue discovery, search, linking, creation, sync, refresh, status events "
-          + "and unlinking sync/async, insights list, find, create and update sync/async, "
-          + "lazy page two fetched once, java="
+          + "and unlinking sync/async, insights list, find, create, update, extract and "
+          + "extraction sync/async, lazy page two fetched once, java="
           + System.getProperty("java.version"));
     } finally {
       server.stop(0);

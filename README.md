@@ -1,6 +1,6 @@
 # gist-api-java
 
-A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents, article redirects, ticket types, ticket states, tickets, ticket writes, private ticket activity and ticket linking, sharing and deletion, ideas and reviewed idea status changes, idea issue discovery, linking, creation, sync, refresh, status events and unlinking, insight listing, capture and edits, news, file uploads and ecommerce.
+A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents, article redirects, ticket types, ticket states, tickets, ticket writes, private ticket activity and ticket linking, sharing and deletion, ideas and reviewed idea status changes, idea issue discovery, linking, creation, sync, refresh, status events and unlinking, insight listing, capture and edits, transcript extraction and retrieval, news, file uploads and ecommerce.
 
 Resource methods return Jackson `JsonNode` values: the API's JSON with its outer wrapper removed where the resource method identifies one. List methods return a `Page` (see [Pagination](#pagination)). Every synchronous operation has a `CompletableFuture` counterpart with an `Async` suffix. Attributes and filters are passed as `Map<String, ?>` with literal API field names; caller input is never mutated.
 
@@ -147,6 +147,7 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `ideaIssues.statusEvent` | Yes with `write_ideas` scope on a token issued to the linked provider application's Gist OAuth grant; controlling links also need `publish_feedback` |
 | `insights.list`, `insights.find` | Yes with `read_insights` scope |
 | `insights.create`, `insights.update` | Yes with `write_insights` scope |
+| `insights.extract`, `insights.extraction` | No: API key only (full workspace key; read-only keys get 403) |
 | `client.tokenInfo` | Yes, with any valid token |
 | Subscription types, segments, forms, campaigns, companies, company properties, notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news and ecommerce | No: API key only |
 
@@ -870,6 +871,18 @@ Map<String, Object> clearInsight = new LinkedHashMap<>();
 clearInsight.put("idea_id", null);
 clearInsight.put("source_url", null);
 JsonNode cleared = client.insights().update(42, clearInsight);
+
+// Submit a confirmed transcript for extraction; request_id and confirm are caller-owned
+Map<String, Object> transcript = new LinkedHashMap<>();
+transcript.put("request_id", "interview-42");
+transcript.put("confirm", true);
+transcript.put("messages", List.of(
+    Map.of("from", "teammate", "text", "We export every Friday."),
+    Map.of("from", "customer", "text", "Need a calendar.")));
+JsonNode submitted = client.insights().extract(transcript);
+
+// Retrieve the extraction explicitly with the same request_id and full key
+JsonNode extraction = client.insights().extraction("interview-42");
 ```
 
 `insights.list` sends `GET /insights` and returns a `Page` of `insights` records with `pages` metadata. Filters `q`, `origin` (`gist`/`external`), `source_name`, `kind` (`asked`/`struggled`), `idea_id`, inclusive workspace-date `from`/`to` (`YYYY-MM-DD`), `page` and `per_page` (max 60) stay on `nextPage()`/`nextPageAsync()`/`autoPagingIterable()` links; `total_count` stays on the wire outside the page wrapper. `nextPage()` never prefetches, follows links on the configured base URL only (foreign hosts resolve to `base_url`, unsupported schemes raise `Error` before another request), and `autoPagingIterable()` stops when a next link repeats.
@@ -880,7 +893,11 @@ JsonNode cleared = client.insights().update(42, clearInsight);
 
 `insights.update(id, attrs)` sends one `PATCH /insights/{id}` with a flat subset of `kind`, `quote`, `said_at`, `contact_id`, `source_name`, `source_url`, `external_id` and `idea_id` (no `origin`, `request_id` or native keys) and unwraps `insight`. An explicit JSON `null` for `idea_id` clears the link and, for external insights, `null` `source_url`, `source_name`, `external_id` or `contact_id` clear those fields; omitting a field preserves it. Use a mutable map such as `LinkedHashMap` when a body needs a `null` value because `Map.of` rejects nulls; Gist-origin insights accept only `kind` and `idea_id`.
 
-Lists and finds require `read_insights` (or a workspace API key; read-only keys may read) and follow the shared GET retry rules. Creates and updates require `write_insights` and a full API key or OAuth token; read-only keys, tokens without the scope or teammates without Feedback permission get `403` (`PermissionError`), invalid credentials get `401` (`AuthenticationError`), missing, foreign or hidden insights and disabled external capture get `404` (`NotFoundError` `Couldn't find Insight`), validation failures get `422` (`UnprocessableEntityError`), and reusing a `request_id` with a different payload or a different key on the same Gist span gets plain `ApiError` with status `409`, code `not_unique`, field `request_id` and message `Request already used`. Writes are never retried after an uncertain response, read timeout, reset or 5xx; 429 and pre-connection retries apply. Every call has an `Async` counterpart returning `CompletableFuture`.
+`insights.extract(attrs)` sends one `POST /insights/extractions` with literal flat `request_id`, explicit `confirm: true` and ordered `messages` (each `from` and `text`), and unwraps `extraction`. The SDK never generates a request ID or confirmation, never polls or automatically fetches the result, and performs no transcript business validation. The same full key, request ID and ordered messages replay the existing extraction; the same request ID with different messages raises plain `ApiError` with status `409`, code `not_unique`, field `request_id` and message `Request already used`. POST writes are never retried after an uncertain response, read timeout, reset or 5xx; 429 and pre-connection retries apply.
+
+`insights.extraction(requestId)` sends one `GET /insights/extractions/{request_id}` with local non-blank, non-`.`/`..` validation and the opaque ID percent-encoded once as one path segment, unwraps `extraction` in any state (`queued`, `running`, `completed` or `failed`), preserves server fields, and never polls or resubmits. Results are scoped to the same full workspace key: another full key gets `404` (`NotFoundError` `Couldn't find InsightExtraction`), read-only keys get `403` (`PermissionError`), OAuth tokens get `401` (`AuthenticationError`) and invalid IDs get `422` (`UnprocessableEntityError`). GET follows the shared GET retry rules. Transcript text and credentials never appear in client or error diagnostics.
+
+Lists and finds require `read_insights` (or a workspace API key; read-only keys may read) and follow the shared GET retry rules. Creates and updates require `write_insights` and a full API key or OAuth token; read-only keys, tokens without the scope or teammates without Feedback permission get `403` (`PermissionError`), invalid credentials get `401` (`AuthenticationError`), missing, foreign or hidden insights and disabled external capture get `404` (`NotFoundError` `Couldn't find Insight`), validation failures get `422` (`UnprocessableEntityError`), and reusing a `request_id` with a different payload or a different key on the same Gist span gets plain `ApiError` with status `409`, code `not_unique`, field `request_id` and message `Request already used`. Writes are never retried after an uncertain response, read timeout, reset or 5xx; 429 and pre-connection retries apply. Transcript extraction and retrieval require a full workspace API key for the same workspace: read-only keys get `403`, OAuth tokens get `401`, and another full key gets `404` for an existing request ID. Every call has an `Async` counterpart returning `CompletableFuture`.
 
 ## Assets
 
@@ -1158,7 +1175,7 @@ From the SDK checkout, with a JDK 11+ and Maven on `PATH`:
 mvn clean verify
 ```
 
-This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 173 operations in both synchronous and `Async` form and 528 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
+This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 175 operations in both synchronous and `Async` form and 532 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
 
 ```sh
 scripts/parity
