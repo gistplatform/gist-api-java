@@ -677,19 +677,21 @@ clearDescription.put("description", null);
 JsonNode updated = client.ideas().update(42, clearDescription);
 JsonNode renamed = client.ideas().update(42, Map.of("title", "Export filtered reports"));
 
-// Preview a status change and inspect the review token before applying it
-Map<String, Object> previewAttrs = new LinkedHashMap<>();
-previewAttrs.put("status", "in_progress");
-previewAttrs.put("update_both", false); // explicit false is preserved
+// Preview the proposed changes without displaying the review token.
+Map<String, Object> previewAttrs = Map.of("status", "in_progress", "update_both", false);
 JsonNode preview = client.ideas().statusPreview(42, previewAttrs);
-String review = preview.get("review").asText();
-
-// Separate caller-approved step: submit the same status, update_both and review
-Map<String, Object> changeAttrs = new LinkedHashMap<>();
-changeAttrs.put("status", "in_progress");
-changeAttrs.put("update_both", false);
-changeAttrs.put("review", review);
-JsonNode changed = client.ideas().changeStatus(42, changeAttrs);
+preview.fieldNames().forEachRemaining(key -> {
+  if (!key.equals("review")) {
+    System.out.println(key + " = " + preview.get(key));
+  }
+});
+System.out.print("Apply this status change? [y/N] ");
+java.util.Scanner input = new java.util.Scanner(System.in);
+if (input.hasNextLine() && input.nextLine().trim().equalsIgnoreCase("y")) {
+  Map<String, Object> changeAttrs = new LinkedHashMap<>(previewAttrs);
+  changeAttrs.put("review", preview.get("review").asText());
+  JsonNode changed = client.ideas().changeStatus(42, changeAttrs);
+}
 ```
 
 `ideas.list` returns a `Page` of `ideas` records with `pages` metadata; `q` and `status` filters stay on `nextPage()`/`nextPageAsync()`/`autoPagingIterable()` links, and an empty `{"ideas":[],"pages":{}}` result gives an empty page. `ideas.find` uses the idea ID (not a linked post ID) and unwraps `idea`; missing, hidden, foreign or merged ideas raise `NotFoundError`. `ideas.create` sends `POST /ideas` and `ideas.update` sends `PATCH /ideas/{id}` with flat `title`/`description` attributes, unwrapping `idea`; explicit JSON `null` clears a description while omitting it preserves the existing one, and neither call injects a post version or publishes a post.
