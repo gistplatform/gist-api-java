@@ -116,6 +116,14 @@ class ParityCheckerTest {
     assertOperation(
         discovery, "idea_issues.create", "com.getgist.api.IdeaIssues", "create", 1);
     assertOperation(
+        discovery, "idea_issues.update", "com.getgist.api.IdeaIssues", "update", 1);
+    assertOperation(
+        discovery, "idea_issues.refresh", "com.getgist.api.IdeaIssues", "refresh", 1);
+    assertOperation(
+        discovery, "idea_issues.status_event", "com.getgist.api.IdeaIssues", "statusEvent", 1);
+    assertOperation(
+        discovery, "idea_issues.unlink", "com.getgist.api.IdeaIssues", "unlink", 1);
+    assertOperation(
         discovery, "conversations.convert_to_ticket", "com.getgist.api.Conversations",
         "convertToTicket", 1);
     assertOperation(discovery, "contact_notes.list", "com.getgist.api.Notes", "list", 2);
@@ -144,7 +152,7 @@ class ParityCheckerTest {
     String report = result.render();
     assertTrue(report.contains("PARITY OK"), report);
     assertTrue(
-        report.contains("SUMMARY: operations=165/165 sync, 165/165 async; cases=512/512"),
+        report.contains("SUMMARY: operations=169/169 sync, 169/169 async; cases=520/520"),
         report);
     assertTrue(report.contains("contacts.list | class=com.getgist.api.Contacts"), report);
     assertTrue(report.contains("CORE-001 | tests=case_CORE_001()"), report);
@@ -222,7 +230,7 @@ class ParityCheckerTest {
     for (String missingCase :
         new String[] {
           "RES-320", "RES-328", "RES-338", "RES-340", "RES-346", "RES-354", "RES-362",
-          "RES-374", "RES-380"
+          "RES-374", "RES-380", "RES-388"
         }) {
       ObjectNode manifest = loadManifestNode();
       ArrayNode cases = (ArrayNode) manifest.get("cases");
@@ -252,7 +260,7 @@ class ParityCheckerTest {
     ArrayNode replacedCases = (ArrayNode) replaced.get("cases");
     for (int i = replacedCases.size() - 1; i >= 0; i--) {
       if ("RES-320".equals(replacedCases.get(i).asText())) {
-        replacedCases.set(i, "RES-381");
+        replacedCases.set(i, "RES-389");
       }
     }
     Path replacedManifest = tempDir.resolve("replaced-slice-manifest.json");
@@ -268,7 +276,7 @@ class ParityCheckerTest {
             null);
     assertFalse(replacedResult.ok, replacedResult.render());
     assertTrue(replacedResult.render().contains("RES-320"), replacedResult.render());
-    assertTrue(replacedResult.render().contains("unexpected cases: RES-381"), replacedResult.render());
+    assertTrue(replacedResult.render().contains("unexpected cases: RES-389"), replacedResult.render());
   }
 
   @Test
@@ -837,13 +845,22 @@ class ParityCheckerTest {
             + " public Object search(Object ideaId, java.util.Map<String, ?> attrs) {"
             + " return null; }"
             + " public Object create(Object ideaId, java.util.Map<String, ?> attrs) {"
-            + " return null; } }";
+            + " return null; }"
+            + " public Object update(Object ideaId, Object issueId,"
+            + " java.util.Map<String, ?> attrs) { return null; }"
+            + " public Object refresh(Object ideaId, Object issueId) { return null; }"
+            + " public Object statusEvent(Object ideaId, Object issueId,"
+            + " java.util.Map<String, ?> attrs) { return null; }"
+            + " public Object unlink(Object ideaId, Object issueId,"
+            + " java.util.Map<String, ?> attrs) { return null; } }";
     Path ideaIssuesClasses =
         compileFixture(
             tempDir.resolve("missing-idea-issues-async"),
             mapOf("GistClient", ideaIssuesClient, "IdeaIssues", syncOnlyIdeaIssues));
     List<String> ideaIssuesOperations = List.of(
-        "idea_issues.list", "idea_issues.search", "idea_issues.create");
+        "idea_issues.list", "idea_issues.search", "idea_issues.create",
+        "idea_issues.update", "idea_issues.refresh", "idea_issues.status_event",
+        "idea_issues.unlink");
     ParityChecker.DiscoveryResult missingIdeaIssuesAsync =
         ParityChecker.discoverOperations(ideaIssuesClasses, ideaIssuesOperations);
     String missingIdeaIssuesReport = missingIdeaIssuesAsync.render();
@@ -853,6 +870,16 @@ class ParityCheckerTest {
     assertTrue(missingIdeaIssuesReport.contains("searchAsync"), missingIdeaIssuesReport);
     assertTrue(missingIdeaIssuesReport.contains("idea_issues.create"), missingIdeaIssuesReport);
     assertTrue(missingIdeaIssuesReport.contains("createAsync"), missingIdeaIssuesReport);
+    assertTrue(missingIdeaIssuesReport.contains("idea_issues.update"), missingIdeaIssuesReport);
+    assertTrue(missingIdeaIssuesReport.contains("updateAsync"), missingIdeaIssuesReport);
+    assertTrue(missingIdeaIssuesReport.contains("idea_issues.refresh"), missingIdeaIssuesReport);
+    assertTrue(missingIdeaIssuesReport.contains("refreshAsync"), missingIdeaIssuesReport);
+    assertTrue(
+        missingIdeaIssuesReport.contains("idea_issues.status_event"),
+        missingIdeaIssuesReport);
+    assertTrue(missingIdeaIssuesReport.contains("statusEventAsync"), missingIdeaIssuesReport);
+    assertTrue(missingIdeaIssuesReport.contains("idea_issues.unlink"), missingIdeaIssuesReport);
+    assertTrue(missingIdeaIssuesReport.contains("unlinkAsync"), missingIdeaIssuesReport);
 
     String mismatchedIdeaIssues =
         "package com.getgist.api; public class IdeaIssues {"
@@ -866,7 +893,22 @@ class ParityCheckerTest {
             + " public Object create(Object ideaId, java.util.Map<String, ?> attrs) {"
             + " return null; }"
             + " public java.util.concurrent.CompletableFuture<Object> createAsync("
-            + "java.util.Map<String, ?> attrs) { return null; } }";
+            + "java.util.Map<String, ?> attrs) { return null; }"
+            + " public Object update(Object ideaId, Object issueId,"
+            + " java.util.Map<String, ?> attrs) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> updateAsync("
+            + "Object ideaId) { return null; }"
+            + " public Object refresh(Object ideaId, Object issueId) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> refreshAsync("
+            + "Object ideaId) { return null; }"
+            + " public Object statusEvent(Object ideaId, Object issueId,"
+            + " java.util.Map<String, ?> attrs) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> statusEventAsync("
+            + "Object ideaId, Object issueId) { return null; }"
+            + " public Object unlink(Object ideaId, Object issueId,"
+            + " java.util.Map<String, ?> attrs) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> unlinkAsync("
+            + "Object ideaId) { return null; } }";
     Path ideaIssuesMismatchClasses =
         compileFixture(
             tempDir.resolve("mismatched-idea-issues"),
@@ -879,6 +921,15 @@ class ParityCheckerTest {
         mismatchedIdeaIssuesReport.contains("idea_issues.search"), mismatchedIdeaIssuesReport);
     assertTrue(
         mismatchedIdeaIssuesReport.contains("idea_issues.create"), mismatchedIdeaIssuesReport);
+    assertTrue(
+        mismatchedIdeaIssuesReport.contains("idea_issues.update"), mismatchedIdeaIssuesReport);
+    assertTrue(
+        mismatchedIdeaIssuesReport.contains("idea_issues.refresh"), mismatchedIdeaIssuesReport);
+    assertTrue(
+        mismatchedIdeaIssuesReport.contains("idea_issues.status_event"),
+        mismatchedIdeaIssuesReport);
+    assertTrue(
+        mismatchedIdeaIssuesReport.contains("idea_issues.unlink"), mismatchedIdeaIssuesReport);
     assertTrue(
         mismatchedIdeaIssuesReport.contains("overload parity mismatch"),
         mismatchedIdeaIssuesReport);

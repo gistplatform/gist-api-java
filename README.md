@@ -1,6 +1,6 @@
 # gist-api-java
 
-A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents, article redirects, ticket types, ticket states, tickets, ticket writes, private ticket activity and ticket linking, sharing and deletion, ideas and reviewed idea status changes, idea issue discovery, linking and creation, news, file uploads and ecommerce.
+A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents, article redirects, ticket types, ticket states, tickets, ticket writes, private ticket activity and ticket linking, sharing and deletion, ideas and reviewed idea status changes, idea issue discovery, linking, creation, sync, refresh, status events and unlinking, news, file uploads and ecommerce.
 
 Resource methods return Jackson `JsonNode` values: the API's JSON with its outer wrapper removed where the resource method identifies one. List methods return a `Page` (see [Pagination](#pagination)). Every synchronous operation has a `CompletableFuture` counterpart with an `Async` suffix. Attributes and filters are passed as `Map<String, ?>` with literal API field names; caller input is never mutated.
 
@@ -142,7 +142,9 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `ideas.create`, `ideas.update` | Yes with `write_ideas` scope |
 | `ideas.statusPreview`, `ideas.changeStatus` | Yes with `publish_feedback` scope |
 | `ideaIssues.list`, `ideaIssues.search` | Yes with `read_ideas` scope |
-| `ideaIssues.create` | Yes with `write_ideas` scope |
+| `ideaIssues.create`, `ideaIssues.refresh`, `ideaIssues.unlink` | Yes with `write_ideas` scope; controlling links also need `publish_feedback` for refresh and unlink |
+| `ideaIssues.update` | Yes with `publish_feedback` scope |
+| `ideaIssues.statusEvent` | Yes with `write_ideas` scope on a token issued to the linked provider application's Gist OAuth grant; controlling links also need `publish_feedback` |
 | `client.tokenInfo` | Yes, with any valid token |
 | Subscription types, segments, forms, campaigns, companies, company properties, notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news and ecommerce | No: API key only |
 
@@ -773,11 +775,35 @@ externalCreate.put("title", "Export reports");
 externalCreate.put("request_id", "app-1");
 externalCreate.put("confirm", true);
 JsonNode createdExternal = client.ideaIssues().create(42, externalCreate);
+
+// Disable sync on a link with explicit caller confirmation
+JsonNode syncedOff = client.ideaIssues().update(42, 7, Map.of(
+    "sync", false, "confirm", true));
+
+// Refresh one link from its provider (no attributes, body or Content-Type)
+JsonNode refreshed = client.ideaIssues().refresh(42, 7);
+
+// Alternative: submit a provider status event with a matching provider OAuth client
+Map<String, Object> statusEvent = new LinkedHashMap<>();
+statusEvent.put("delivery_id", "123e4567-e89b-12d3-a456-426614174000");
+statusEvent.put("timestamp", System.currentTimeMillis() / 1000);
+statusEvent.put("external_id", "ext-7");
+statusEvent.put("state_type", "completed");
+try (GistClient providerClient = GistClient.builder()
+    .accessToken(System.getenv("GIST_PROVIDER_OAUTH_TOKEN"))
+    .build()) {
+  JsonNode accepted = providerClient.ideaIssues().statusEvent(42, 7, statusEvent);
+}
+
+// Unlink an issue with explicit confirmation in the DELETE JSON body
+JsonNode unlinked = client.ideaIssues().unlink(42, 8, Map.of("confirm", true));
 ```
 
-`ideaIssues.list(ideaId)` sends `GET /ideas/{idea_id}/issues` and `ideaIssues.search(ideaId, attrs)` sends `POST /ideas/{idea_id}/issues/search`; both use `read_ideas` or an API key, and read-only keys may call both because the server allowlists the search POST. `search` takes only `provider` (external `app-N`) and `query`; it is a read-only POST with no paging. All three methods validate the `issues` marker and return the complete response object unchanged, preserving `issues`, `providers`, `github_destination`, `jira_destination` and unknown keys; there is no list wrapper or `next_page()`.
+`ideaIssues.list(ideaId)` sends `GET /ideas/{idea_id}/issues` and `ideaIssues.search(ideaId, attrs)` sends `POST /ideas/{idea_id}/issues/search`; both use `read_ideas` or an API key, and read-only keys may call both because the server allowlists the search POST. `search` takes only `provider` (external `app-N`) and `query`; it is a read-only POST with no paging. Issue-specific methods validate `idea_id` then `issue_id` before any request and percent-encode each path segment once. All issue-returning methods validate the `issues` marker and return the complete response object unchanged, preserving `issues`, `providers`, `github_destination`, `jira_destination` and unknown keys; there is no list wrapper or `next_page()`.
 
-`ideaIssues.create(ideaId, attrs)` sends one `POST /ideas/{idea_id}/issues` for either linking an existing issue or creating a new one and requires `write_ideas` (full API key or OAuth; read-only keys get `403`). Linking uses `identifier` (plus `confirm: true` and the current revision for Jira `jira_revision` or external `provider_revision`; GitHub may send `github_revision`); creation uses `title`, a caller-owned `request_id` and explicit `confirm: true` with provider-specific fields (`destination` for Linear, `repository`/`repository_id`/`visibility` from the returned `github_destination` for GitHub, `jira_revision` and scalar `fields` for Jira, or `provider_revision` for external providers), and optional `projects_developer_app_id`. The SDK adds no defaults, confirmations or request IDs and never chains a second action. Stale revisions or destinations, changed connections and reused request IDs with a different payload raise plain `ApiError` with status `409` and code `not_valid`; missing or hidden workspaces, providers or ideas raise `NotFoundError`, permission failures raise `PermissionError`, validation failures raise `UnprocessableEntityError`, and provider outages raise `ServerError` with status `503`. Writes and search POSTs are never retried after an uncertain response, read timeout or 5xx (429 retries still apply); `list` follows the normal GET retry rules. Every call has an `Async` counterpart returning `CompletableFuture`.
+`ideaIssues.create(ideaId, attrs)` sends one `POST /ideas/{idea_id}/issues` for either linking an existing issue or creating a new one and requires `write_ideas` (full API key or OAuth; read-only keys get `403`). Linking uses `identifier` (plus `confirm: true` and the current revision for Jira `jira_revision` or external `provider_revision`; GitHub may send `github_revision`); creation uses `title`, a caller-owned `request_id` and explicit `confirm: true` with provider-specific fields (`destination` for Linear, `repository`/`repository_id`/`visibility` from the returned `github_destination` for GitHub, `jira_revision` and scalar `fields` for Jira, or `provider_revision` for external providers), and optional `projects_developer_app_id`. The SDK adds no defaults, confirmations or request IDs and never chains a second action. Stale revisions or destinations, changed connections and reused request IDs with a different payload raise plain `ApiError` with status `409` and code `not_valid`; missing or hidden workspaces, providers or ideas raise `NotFoundError`, permission failures raise `PermissionError`, validation failures raise `UnprocessableEntityError`, and provider outages raise `ServerError` with status `503`. Writes and search POSTs are never retried after an uncertain response, read timeout or 5xx (429 retries still apply); `list` follows the normal GET retry rules.
+
+`ideaIssues.update(ideaId, issueId, attrs)` sends one `PATCH /ideas/{idea_id}/issues/{issue_id}` with literal flat `sync` and `confirm` attributes (for example `sync: false`, explicit `confirm: true`) and requires `publish_feedback` or a full API key; read-only keys get `403`. The SDK never infers `sync` or `confirm` and performs no local business validation beyond IDs and request construction. `ideaIssues.refresh(ideaId, issueId)` sends a bodyless `POST /ideas/{idea_id}/issues/{issue_id}/refresh` with no attributes, query, body or `Content-Type` and requires `write_ideas` (or a full API key); a controlling link also needs `publish_feedback`. `ideaIssues.statusEvent(ideaId, issueId, attrs)` sends the flat event (`delivery_id`, Unix-second `timestamp` within 300 seconds, `external_id`, `state_type`) to `POST /ideas/{idea_id}/issues/{issue_id}/status`, returns the complete accepted object with `accepted: true` unchanged (including duplicate completed deliveries), and requires an OAuth token issued to the linked provider application's Gist OAuth grant with `write_ideas`; workspace API keys and other OAuth applications get `403`, and controlling links also need `publish_feedback`. Reuse the same delivery ID and timestamp on any explicit retry; the SDK never generates a fresh event or confirmation. `ideaIssues.unlink(ideaId, issueId, attrs)` sends `DELETE /ideas/{idea_id}/issues/{issue_id}` with `confirm` in the JSON body, never in the query string, and requires `write_ideas` plus `publish_feedback` for controlling links. Update, refresh and unlink return the complete issues response unchanged; status events validate the `accepted` marker. These four operations are never retried after an uncertain response, read timeout, reset or 5xx; 429 retries still apply with the same body. Every call has an `Async` counterpart returning `CompletableFuture`.
 
 ## Assets
 
@@ -1055,7 +1081,7 @@ From the SDK checkout, with a JDK 11+ and Maven on `PATH`:
 mvn clean verify
 ```
 
-This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 165 operations in both synchronous and `Async` form and 512 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
+This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 169 operations in both synchronous and `Async` form and 520 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
 
 ```sh
 scripts/parity

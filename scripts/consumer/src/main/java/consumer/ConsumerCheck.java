@@ -51,6 +51,23 @@ public final class ConsumerCheck {
     AtomicInteger ideaIssueLists = new AtomicInteger();
     AtomicInteger ideaIssueSearches = new AtomicInteger();
     AtomicInteger ideaIssueCreates = new AtomicInteger();
+    AtomicInteger ideaIssueUpdates = new AtomicInteger();
+    AtomicInteger ideaIssueRefreshes = new AtomicInteger();
+    AtomicInteger ideaIssueStatusEvents = new AtomicInteger();
+    AtomicInteger ideaIssueUnlinks = new AtomicInteger();
+    String updatedIssuesResponse =
+        "{\"issues\":[{\"id\":7,\"provider\":\"linear\",\"identifier\":\"ENG-7\","
+            + "\"title\":\"Export reports\","
+            + "\"url\":\"https://linear.app/acme/issue/ENG-7\","
+            + "\"state\":\"In Progress\",\"state_type\":\"started\",\"sync\":false,"
+            + "\"updated_at\":\"2026-12-01T09:00:00.000Z\"}],"
+            + "\"providers\":[{\"provider\":\"app-27\",\"name\":\"Acme Issues\","
+            + "\"revision\":\"r1\",\"states\":[\"open\",\"started\"],\"enabled\":true,"
+            + "\"mapping\":{}}],"
+            + "\"github_destination\":{\"repository\":\"acme/widgets\","
+            + "\"repository_id\":\"33\",\"visibility\":\"private\"},"
+            + "\"jira_destination\":{\"revision\":\"jira-r1\",\"required_fields\":[]},"
+            + "\"extra\":\"kept\"}";
 
     HttpServer server = HttpServer.create(
         new InetSocketAddress("127.0.0.1", 0), 0);
@@ -306,6 +323,57 @@ public final class ConsumerCheck {
                 + "\"total_count\":1,\"pages\":{}}");
       } else {
         respond(exchange, 404, "{\"errors\":[\"unexpected ideas request\"]}");
+      }
+    });
+    server.createContext("/ideas/42/issues/7/refresh", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("POST".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && body.isEmpty()
+          && exchange.getRequestHeaders().getFirst("Content-Type") == null) {
+        ideaIssueRefreshes.incrementAndGet();
+        respond(exchange, 200, updatedIssuesResponse);
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected idea issue refresh\"]}");
+      }
+    });
+    server.createContext("/ideas/42/issues/7/status", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("POST".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && ("{\"delivery_id\":\"123e4567-e89b-12d3-a456-426614174000\","
+              + "\"timestamp\":1800000000,\"external_id\":\"ext-7\","
+              + "\"state_type\":\"completed\"}").equals(body)) {
+        ideaIssueStatusEvents.incrementAndGet();
+        respond(exchange, 200, "{\"accepted\":true,\"detail\":\"kept\"}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected idea issue status event\"]}");
+      }
+    });
+    server.createContext("/ideas/42/issues/7", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("PATCH".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && "{\"sync\":false,\"confirm\":true}".equals(body)) {
+        ideaIssueUpdates.incrementAndGet();
+        respond(exchange, 200, updatedIssuesResponse);
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected idea issue update\"]}");
+      }
+    });
+    server.createContext("/ideas/42/issues/8", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("DELETE".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && "{\"confirm\":true}".equals(body)) {
+        ideaIssueUnlinks.incrementAndGet();
+        respond(exchange, 200, updatedIssuesResponse);
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected idea issue unlink\"]}");
       }
     });
     server.createContext("/ideas/42/issues/search", exchange -> {
@@ -697,11 +765,84 @@ public final class ConsumerCheck {
             "ideaIssues.createAsync returned " + linkedIssueAsync);
         check(ideaIssueCreates.get() == 2,
             "expected two POST /ideas/42/issues requests, got " + ideaIssueCreates.get());
+        Map<String, Object> issueUpdate = new LinkedHashMap<>();
+        issueUpdate.put("sync", false);
+        issueUpdate.put("confirm", true);
+        JsonNode updatedIssue = client.ideaIssues().update(42, 7, issueUpdate);
+        check(updatedIssue.path("issues").size() == 1
+                && "ENG-7".equals(
+                    updatedIssue.path("issues").get(0).path("identifier").asText())
+                && "acme/widgets".equals(
+                    updatedIssue.path("github_destination").path("repository").asText())
+                && "kept".equals(updatedIssue.path("extra").asText()),
+            "ideaIssues.update returned " + updatedIssue);
+        JsonNode updatedIssueAsync = client.ideaIssues().updateAsync(42, 7, issueUpdate)
+            .get(5, TimeUnit.SECONDS);
+        check(updatedIssueAsync.path("issues").size() == 1
+                && "app-27".equals(
+                    updatedIssueAsync.path("providers").get(0).path("provider").asText())
+                && "kept".equals(updatedIssueAsync.path("extra").asText()),
+            "ideaIssues.updateAsync returned " + updatedIssueAsync);
+        check(ideaIssueUpdates.get() == 2,
+            "expected two PATCH /ideas/42/issues/7 requests, got "
+                + ideaIssueUpdates.get());
+        JsonNode refreshedIssue = client.ideaIssues().refresh(42, 7);
+        check(refreshedIssue.path("issues").size() == 1
+                && "jira-r1".equals(
+                    refreshedIssue.path("jira_destination").path("revision").asText())
+                && "kept".equals(refreshedIssue.path("extra").asText()),
+            "ideaIssues.refresh returned " + refreshedIssue);
+        JsonNode refreshedIssueAsync = client.ideaIssues().refreshAsync(42, 7)
+            .get(5, TimeUnit.SECONDS);
+        check(refreshedIssueAsync.path("issues").size() == 1
+                && "acme/widgets".equals(
+                    refreshedIssueAsync.path("github_destination").path("repository").asText())
+                && "kept".equals(refreshedIssueAsync.path("extra").asText()),
+            "ideaIssues.refreshAsync returned " + refreshedIssueAsync);
+        check(ideaIssueRefreshes.get() == 2,
+            "expected two POST /ideas/42/issues/7/refresh requests, got "
+                + ideaIssueRefreshes.get());
+        Map<String, Object> issueEvent = new LinkedHashMap<>();
+        issueEvent.put("delivery_id", "123e4567-e89b-12d3-a456-426614174000");
+        issueEvent.put("timestamp", 1_800_000_000);
+        issueEvent.put("external_id", "ext-7");
+        issueEvent.put("state_type", "completed");
+        JsonNode eventAccepted = client.ideaIssues().statusEvent(42, 7, issueEvent);
+        check(eventAccepted.path("accepted").asBoolean()
+                && "kept".equals(eventAccepted.path("detail").asText()),
+            "ideaIssues.statusEvent returned " + eventAccepted);
+        JsonNode eventAcceptedAsync = client.ideaIssues().statusEventAsync(42, 7, issueEvent)
+            .get(5, TimeUnit.SECONDS);
+        check(eventAcceptedAsync.path("accepted").asBoolean()
+                && "kept".equals(eventAcceptedAsync.path("detail").asText()),
+            "ideaIssues.statusEventAsync returned " + eventAcceptedAsync);
+        check(ideaIssueStatusEvents.get() == 2,
+            "expected two POST /ideas/42/issues/7/status requests, got "
+                + ideaIssueStatusEvents.get());
+        Map<String, Object> issueUnlink = new LinkedHashMap<>();
+        issueUnlink.put("confirm", true);
+        JsonNode unlinkedIssue = client.ideaIssues().unlink(42, 8, issueUnlink);
+        check(unlinkedIssue.path("issues").size() == 1
+                && "ENG-7".equals(
+                    unlinkedIssue.path("issues").get(0).path("identifier").asText())
+                && "kept".equals(unlinkedIssue.path("extra").asText()),
+            "ideaIssues.unlink returned " + unlinkedIssue);
+        JsonNode unlinkedIssueAsync = client.ideaIssues().unlinkAsync(42, 8, issueUnlink)
+            .get(5, TimeUnit.SECONDS);
+        check(unlinkedIssueAsync.path("issues").size() == 1
+                && "jira-r1".equals(
+                    unlinkedIssueAsync.path("jira_destination").path("revision").asText())
+                && "kept".equals(unlinkedIssueAsync.path("extra").asText()),
+            "ideaIssues.unlinkAsync returned " + unlinkedIssueAsync);
+        check(ideaIssueUnlinks.get() == 2,
+            "expected two DELETE /ideas/42/issues/8 requests, got "
+                + ideaIssueUnlinks.get());
       }
       System.out.println("CONSUMER CHECK OK: id=123 sync/async, ticket reads, search, writes, "
           + "activity, linking and deletion, ideas reads, writes and reviewed status changes, "
-          + "idea issue discovery, search, linking and creation sync/async, lazy page two "
-          + "fetched once, java=" + System.getProperty("java.version"));
+          + "idea issue discovery, search, linking, creation, sync, refresh, status events "
+          + "and unlinking sync/async, lazy page two fetched once, java="
+          + System.getProperty("java.version"));
     } finally {
       server.stop(0);
     }

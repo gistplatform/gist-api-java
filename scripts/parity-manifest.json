@@ -1,5 +1,5 @@
 {
-  "contract_sha256": "e72945d0b6a8fc023cbb389ab0c7e91da14705e230c306d0f710c0b473607b37",
+  "contract_sha256": "33cc82f531dc3a934734214fda690c5b1e3282ecc96dbf89b29e3fd10a4c4892",
   "operations": [
     "client.token_info",
     "contacts.list",
@@ -165,7 +165,11 @@
     "ideas.change_status",
     "idea_issues.list",
     "idea_issues.search",
-    "idea_issues.create"
+    "idea_issues.create",
+    "idea_issues.update",
+    "idea_issues.refresh",
+    "idea_issues.status_event",
+    "idea_issues.unlink"
   ],
   "cases": [
     "CORE-001",
@@ -679,7 +683,15 @@
     "RES-377",
     "RES-378",
     "RES-379",
-    "RES-380"
+    "RES-380",
+    "RES-381",
+    "RES-382",
+    "RES-383",
+    "RES-384",
+    "RES-385",
+    "RES-386",
+    "RES-387",
+    "RES-388"
   ],
   "operation_tests": {
     "client.token_info": [
@@ -1176,6 +1188,18 @@
     ],
     "idea_issues.create": [
       "IdeaIssuesTest::createLinksLinearIssueWithOnePostAndReturnsWholeUpdatedListResult"
+    ],
+    "idea_issues.update": [
+      "IdeaIssuesTest::updatePatchesSyncFalseWithExplicitConfirmationAndReturnsWholeUpdatedListResult"
+    ],
+    "idea_issues.refresh": [
+      "IdeaIssuesTest::refreshPostsNoAttributesAndReturnsWholeUpdatedListResult"
+    ],
+    "idea_issues.status_event": [
+      "IdeaIssuesTest::statusEventPostsCallerEventAndReturnsWholeAcceptedBody"
+    ],
+    "idea_issues.unlink": [
+      "IdeaIssuesTest::unlinkSendsConfirmInDeleteJsonBodyAndReturnsWholeUpdatedListResult"
     ]
   }
 }
