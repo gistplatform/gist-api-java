@@ -978,9 +978,9 @@ if (input.hasNextLine() && input.nextLine().trim().equalsIgnoreCase("y")) {
 }
 
 // Unpublish an explicitly versioned post independently; get explicit approval first.
-System.out.print("Unpublish this post? [y/N] ");
+System.out.print("Unpublish post 9 at version 4? [y/N] ");
 if (input.hasNextLine() && input.nextLine().trim().equalsIgnoreCase("y")) {
-  JsonNode unpublishedPost = client.posts().unpublish(8, Map.of("version", 4));
+  JsonNode unpublishedPost = client.posts().unpublish(9, Map.of("version", 4));
 }
 
 // Preview a status change with update_both false, inspect it, then get separate approval.
