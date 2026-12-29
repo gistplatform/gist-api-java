@@ -1,5 +1,5 @@
 {
-  "contract_sha256": "13d4efd9c720986a516b971c1b06b5c959d8e2bf1fc7585e93d4b258d4159702",
+  "contract_sha256": "d28fe37a84abf54d86183b13f5075cb379fb77b70588a0a3eefb2cbebd3b691b",
   "operations": [
     "client.token_info",
     "contacts.list",
@@ -169,7 +169,11 @@
     "idea_issues.update",
     "idea_issues.refresh",
     "idea_issues.status_event",
-    "idea_issues.unlink"
+    "idea_issues.unlink",
+    "insights.list",
+    "insights.find",
+    "insights.create",
+    "insights.update"
   ],
   "cases": [
     "CORE-001",
@@ -691,7 +695,15 @@
     "RES-385",
     "RES-386",
     "RES-387",
-    "RES-388"
+    "RES-388",
+    "RES-389",
+    "RES-390",
+    "RES-391",
+    "RES-392",
+    "RES-393",
+    "RES-394",
+    "RES-395",
+    "RES-396"
   ],
   "operation_tests": {
     "client.token_info": [
@@ -1200,6 +1212,18 @@
     ],
     "idea_issues.unlink": [
       "IdeaIssuesTest::unlinkSendsConfirmInDeleteJsonBodyAndReturnsWholeUpdatedListResult"
+    ],
+    "insights.list": [
+      "InsightsTest::listSendsFiltersAndPagingAndReturnsInsightsPage"
+    ],
+    "insights.find": [
+      "InsightsTest::findFetchesInsightByIdAndUnwrapsInsightEnvelope"
+    ],
+    "insights.create": [
+      "InsightsTest::createCapturesExternalEvidenceAndUnwrapsInsightEnvelope"
+    ],
+    "insights.update": [
+      "InsightsTest::updatePatchesExternalInsightFieldsAndUnwrapsInsightEnvelope"
     ]
   }
 }

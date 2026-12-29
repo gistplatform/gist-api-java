@@ -55,6 +55,25 @@ public final class ConsumerCheck {
     AtomicInteger ideaIssueRefreshes = new AtomicInteger();
     AtomicInteger ideaIssueStatusEvents = new AtomicInteger();
     AtomicInteger ideaIssueUnlinks = new AtomicInteger();
+    AtomicInteger insightLists = new AtomicInteger();
+    AtomicInteger insightFinds = new AtomicInteger();
+    AtomicInteger insightCreates = new AtomicInteger();
+    AtomicInteger insightUpdates = new AtomicInteger();
+    String insightResponse =
+        "{\"insight\":{\"id\":42,\"origin\":\"external\",\"quote\":\"Export all results\","
+            + "\"kind\":\"asked\",\"said_at\":\"2026-12-01T09:00:00.000Z\","
+            + "\"source_name\":\"Requests\","
+            + "\"source_url\":\"https://example.org/cases/12\","
+            + "\"external_id\":\"case-12\",\"conversation_id\":null,"
+            + "\"message_id\":null,\"quote_start\":null,\"quote_length\":null,"
+            + "\"idea_id\":7,\"contact_id\":9,\"found_by_ai\":false}}";
+    String clearedInsightResponse =
+        "{\"insight\":{\"id\":42,\"origin\":\"external\",\"quote\":\"Export all results\","
+            + "\"kind\":\"asked\",\"said_at\":\"2026-12-01T09:00:00.000Z\","
+            + "\"source_name\":\"Requests\",\"source_url\":null,"
+            + "\"external_id\":\"case-12\",\"conversation_id\":null,"
+            + "\"message_id\":null,\"quote_start\":null,\"quote_length\":null,"
+            + "\"idea_id\":null,\"contact_id\":9,\"found_by_ai\":false}}";
     String updatedIssuesResponse =
         "{\"issues\":[{\"id\":7,\"provider\":\"linear\",\"identifier\":\"ENG-7\","
             + "\"title\":\"Export reports\","
@@ -426,6 +445,54 @@ public final class ConsumerCheck {
         }
       } else {
         respond(exchange, 404, "{\"errors\":[\"unexpected idea issue request\"]}");
+      }
+    });
+    server.createContext("/insights/42", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("PATCH".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && "{\"idea_id\":null,\"source_url\":null}".equals(body)) {
+        insightUpdates.incrementAndGet();
+        respond(exchange, 200, clearedInsightResponse);
+      } else if ("GET".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null) {
+        insightFinds.incrementAndGet();
+        respond(exchange, 200, insightResponse);
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected insight request\"]}");
+      }
+    });
+    server.createContext("/insights", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("POST".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && ("{\"origin\":\"external\",\"kind\":\"asked\","
+              + "\"quote\":\"Export all results\","
+              + "\"said_at\":\"2026-12-01T09:00:00Z\","
+              + "\"source_name\":\"Requests\","
+              + "\"source_url\":\"https://example.org/cases/12\","
+              + "\"external_id\":\"case-12\",\"idea_id\":7,"
+              + "\"contact_id\":9,\"request_id\":\"case-12\"}").equals(body)) {
+        insightCreates.incrementAndGet();
+        respond(exchange, 200, insightResponse);
+      } else if ("GET".equals(exchange.getRequestMethod())
+          && ("q=Export+report&origin=external&page=2&per_page=20")
+              .equals(exchange.getRequestURI().getRawQuery())) {
+        insightLists.incrementAndGet();
+        respond(exchange, 200,
+            "{\"insights\":[{\"id\":42,\"origin\":\"external\","
+                + "\"quote\":\"Export all results\",\"kind\":\"asked\","
+                + "\"said_at\":\"2026-12-01T09:00:00.000Z\","
+                + "\"source_name\":\"Requests\","
+                + "\"source_url\":\"https://example.org/cases/12\","
+                + "\"external_id\":\"case-12\",\"conversation_id\":null,"
+                + "\"message_id\":null,\"quote_start\":null,\"quote_length\":null,"
+                + "\"idea_id\":7,\"contact_id\":9,\"found_by_ai\":false}],"
+                + "\"total_count\":1,\"pages\":{}}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected insights request\"]}");
       }
     });
     server.start();
@@ -837,11 +904,76 @@ public final class ConsumerCheck {
         check(ideaIssueUnlinks.get() == 2,
             "expected two DELETE /ideas/42/issues/8 requests, got "
                 + ideaIssueUnlinks.get());
+        Map<String, Object> insightQuery = new LinkedHashMap<>();
+        insightQuery.put("q", "Export report");
+        insightQuery.put("origin", "external");
+        insightQuery.put("page", 2);
+        insightQuery.put("per_page", 20);
+        Page insights = client.insights().list(insightQuery);
+        check(insights.size() == 1 && insights.get(0).path("id").asInt() == 42
+                && "external".equals(insights.get(0).path("origin").asText()),
+            "insights.list returned " + insights.records());
+        Page insightsAsync = client.insights().listAsync(insightQuery)
+            .get(5, TimeUnit.SECONDS);
+        check(insightsAsync.size() == 1 && insightsAsync.get(0).path("id").asInt() == 42,
+            "insights.listAsync returned " + insightsAsync.records());
+        check(insightLists.get() == 2,
+            "expected two GET /insights requests, got " + insightLists.get());
+        JsonNode foundInsight = client.insights().find(42);
+        check(foundInsight.path("id").asInt() == 42
+                && foundInsight.path("idea_id").asInt() == 7
+                && foundInsight.path("contact_id").asInt() == 9
+                && !foundInsight.path("found_by_ai").asBoolean(),
+            "insights.find returned " + foundInsight);
+        JsonNode foundInsightAsync = client.insights().findAsync(42)
+            .get(5, TimeUnit.SECONDS);
+        check(foundInsightAsync.path("id").asInt() == 42
+                && !foundInsightAsync.has("insight"),
+            "insights.findAsync returned " + foundInsightAsync);
+        check(insightFinds.get() == 2,
+            "expected two GET /insights/42 requests, got " + insightFinds.get());
+        Map<String, Object> createInsight = new LinkedHashMap<>();
+        createInsight.put("origin", "external");
+        createInsight.put("kind", "asked");
+        createInsight.put("quote", "Export all results");
+        createInsight.put("said_at", "2026-12-01T09:00:00Z");
+        createInsight.put("source_name", "Requests");
+        createInsight.put("source_url", "https://example.org/cases/12");
+        createInsight.put("external_id", "case-12");
+        createInsight.put("idea_id", 7);
+        createInsight.put("contact_id", 9);
+        createInsight.put("request_id", "case-12");
+        JsonNode createdInsight = client.insights().create(createInsight);
+        check(createdInsight.path("id").asInt() == 42
+                && "Export all results".equals(createdInsight.path("quote").asText()),
+            "insights.create returned " + createdInsight);
+        JsonNode createdInsightAsync = client.insights().createAsync(createInsight)
+            .get(5, TimeUnit.SECONDS);
+        check(createdInsightAsync.path("id").asInt() == 42
+                && "external".equals(createdInsightAsync.path("origin").asText()),
+            "insights.createAsync returned " + createdInsightAsync);
+        check(insightCreates.get() == 2,
+            "expected two POST /insights requests, got " + insightCreates.get());
+        Map<String, Object> clearInsight = new LinkedHashMap<>();
+        clearInsight.put("idea_id", null);
+        clearInsight.put("source_url", null);
+        JsonNode correctedInsight = client.insights().update(42, clearInsight);
+        check(correctedInsight.get("idea_id").isNull()
+                && correctedInsight.get("source_url").isNull(),
+            "insights.update returned " + correctedInsight);
+        JsonNode correctedInsightAsync = client.insights().updateAsync(42, clearInsight)
+            .get(5, TimeUnit.SECONDS);
+        check(correctedInsightAsync.get("idea_id").isNull()
+                && correctedInsightAsync.get("source_url").isNull(),
+            "insights.updateAsync returned " + correctedInsightAsync);
+        check(insightUpdates.get() == 2,
+            "expected two PATCH /insights/42 requests, got " + insightUpdates.get());
       }
       System.out.println("CONSUMER CHECK OK: id=123 sync/async, ticket reads, search, writes, "
           + "activity, linking and deletion, ideas reads, writes and reviewed status changes, "
           + "idea issue discovery, search, linking, creation, sync, refresh, status events "
-          + "and unlinking sync/async, lazy page two fetched once, java="
+          + "and unlinking sync/async, insights list, find, create and update sync/async, "
+          + "lazy page two fetched once, java="
           + System.getProperty("java.version"));
     } finally {
       server.stop(0);

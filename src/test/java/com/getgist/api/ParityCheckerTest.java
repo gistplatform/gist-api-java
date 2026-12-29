@@ -123,6 +123,10 @@ class ParityCheckerTest {
         discovery, "idea_issues.status_event", "com.getgist.api.IdeaIssues", "statusEvent", 1);
     assertOperation(
         discovery, "idea_issues.unlink", "com.getgist.api.IdeaIssues", "unlink", 1);
+    assertOperation(discovery, "insights.list", "com.getgist.api.Insights", "list", 2);
+    assertOperation(discovery, "insights.find", "com.getgist.api.Insights", "find", 1);
+    assertOperation(discovery, "insights.create", "com.getgist.api.Insights", "create", 1);
+    assertOperation(discovery, "insights.update", "com.getgist.api.Insights", "update", 1);
     assertOperation(
         discovery, "conversations.convert_to_ticket", "com.getgist.api.Conversations",
         "convertToTicket", 1);
@@ -152,7 +156,7 @@ class ParityCheckerTest {
     String report = result.render();
     assertTrue(report.contains("PARITY OK"), report);
     assertTrue(
-        report.contains("SUMMARY: operations=169/169 sync, 169/169 async; cases=520/520"),
+        report.contains("SUMMARY: operations=173/173 sync, 173/173 async; cases=528/528"),
         report);
     assertTrue(report.contains("contacts.list | class=com.getgist.api.Contacts"), report);
     assertTrue(report.contains("CORE-001 | tests=case_CORE_001()"), report);
@@ -230,7 +234,7 @@ class ParityCheckerTest {
     for (String missingCase :
         new String[] {
           "RES-320", "RES-328", "RES-338", "RES-340", "RES-346", "RES-354", "RES-362",
-          "RES-374", "RES-380", "RES-388"
+          "RES-374", "RES-380", "RES-388", "RES-396"
         }) {
       ObjectNode manifest = loadManifestNode();
       ArrayNode cases = (ArrayNode) manifest.get("cases");
@@ -260,7 +264,7 @@ class ParityCheckerTest {
     ArrayNode replacedCases = (ArrayNode) replaced.get("cases");
     for (int i = replacedCases.size() - 1; i >= 0; i--) {
       if ("RES-320".equals(replacedCases.get(i).asText())) {
-        replacedCases.set(i, "RES-389");
+        replacedCases.set(i, "RES-397");
       }
     }
     Path replacedManifest = tempDir.resolve("replaced-slice-manifest.json");
@@ -276,7 +280,7 @@ class ParityCheckerTest {
             null);
     assertFalse(replacedResult.ok, replacedResult.render());
     assertTrue(replacedResult.render().contains("RES-320"), replacedResult.render());
-    assertTrue(replacedResult.render().contains("unexpected cases: RES-389"), replacedResult.render());
+    assertTrue(replacedResult.render().contains("unexpected cases: RES-397"), replacedResult.render());
   }
 
   @Test
@@ -933,6 +937,66 @@ class ParityCheckerTest {
     assertTrue(
         mismatchedIdeaIssuesReport.contains("overload parity mismatch"),
         mismatchedIdeaIssuesReport);
+
+    String insightsClient =
+        "package com.getgist.api; public class GistClient {"
+            + " public Insights insights() { return null; } }";
+    String syncOnlyInsights =
+        "package com.getgist.api; public class Insights {"
+            + " public Object list() { return null; }"
+            + " public Object list(java.util.Map<String, ?> query) { return null; }"
+            + " public Object find(Object id) { return null; }"
+            + " public Object create(java.util.Map<String, ?> attrs) { return null; }"
+            + " public Object update(Object id, java.util.Map<String, ?> attrs) {"
+            + " return null; } }";
+    Path insightsClasses =
+        compileFixture(
+            tempDir.resolve("missing-insights-async"),
+            mapOf("GistClient", insightsClient, "Insights", syncOnlyInsights));
+    List<String> insightsOperations = List.of(
+        "insights.list", "insights.find", "insights.create", "insights.update");
+    ParityChecker.DiscoveryResult missingInsightsAsync =
+        ParityChecker.discoverOperations(insightsClasses, insightsOperations);
+    String missingInsightsReport = missingInsightsAsync.render();
+    assertTrue(missingInsightsReport.contains("insights.list"), missingInsightsReport);
+    assertTrue(missingInsightsReport.contains("listAsync"), missingInsightsReport);
+    assertTrue(missingInsightsReport.contains("insights.find"), missingInsightsReport);
+    assertTrue(missingInsightsReport.contains("findAsync"), missingInsightsReport);
+    assertTrue(missingInsightsReport.contains("insights.create"), missingInsightsReport);
+    assertTrue(missingInsightsReport.contains("createAsync"), missingInsightsReport);
+    assertTrue(missingInsightsReport.contains("insights.update"), missingInsightsReport);
+    assertTrue(missingInsightsReport.contains("updateAsync"), missingInsightsReport);
+
+    String mismatchedInsights =
+        "package com.getgist.api; public class Insights {"
+            + " public Object list() { return null; }"
+            + " public Object list(java.util.Map<String, ?> query) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> listAsync() {"
+            + " return null; }"
+            + " public Object find(Object id) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> findAsync() {"
+            + " return null; }"
+            + " public Object create(java.util.Map<String, ?> attrs) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> createAsync("
+            + "Object attrs) { return null; }"
+            + " public Object update(Object id, java.util.Map<String, ?> attrs) {"
+            + " return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> updateAsync("
+            + "Object id) { return null; } }";
+    Path insightsMismatchClasses =
+        compileFixture(
+            tempDir.resolve("mismatched-insights"),
+            mapOf("GistClient", insightsClient, "Insights", mismatchedInsights));
+    ParityChecker.DiscoveryResult mismatchedInsightsResult =
+        ParityChecker.discoverOperations(insightsMismatchClasses, insightsOperations);
+    String mismatchedInsightsReport = mismatchedInsightsResult.render();
+    assertTrue(mismatchedInsightsReport.contains("insights.list"), mismatchedInsightsReport);
+    assertTrue(mismatchedInsightsReport.contains("insights.find"), mismatchedInsightsReport);
+    assertTrue(mismatchedInsightsReport.contains("insights.create"), mismatchedInsightsReport);
+    assertTrue(mismatchedInsightsReport.contains("insights.update"), mismatchedInsightsReport);
+    assertTrue(
+        mismatchedInsightsReport.contains("overload parity mismatch"),
+        mismatchedInsightsReport);
   }
 
   @Test

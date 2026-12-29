@@ -12,6 +12,7 @@
 - List, find, create and update ideas and preview or apply caller-approved status changes with synchronous and asynchronous methods.
 - List, search, link and create idea issues across Linear, GitHub, Jira and external providers with synchronous and asynchronous methods.
 - Toggle idea issue sync, refresh links, submit provider status events and unlink issues with synchronous and asynchronous methods.
+- List, find, capture and correct insights with synchronous and asynchronous methods.
 
 ## 1.0.0 (2026-12-19)
 

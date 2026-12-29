@@ -1,6 +1,6 @@
 # gist-api-java
 
-A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents, article redirects, ticket types, ticket states, tickets, ticket writes, private ticket activity and ticket linking, sharing and deletion, ideas and reviewed idea status changes, idea issue discovery, linking, creation, sync, refresh, status events and unlinking, news, file uploads and ecommerce.
+A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents, article redirects, ticket types, ticket states, tickets, ticket writes, private ticket activity and ticket linking, sharing and deletion, ideas and reviewed idea status changes, idea issue discovery, linking, creation, sync, refresh, status events and unlinking, insight listing, capture and edits, news, file uploads and ecommerce.
 
 Resource methods return Jackson `JsonNode` values: the API's JSON with its outer wrapper removed where the resource method identifies one. List methods return a `Page` (see [Pagination](#pagination)). Every synchronous operation has a `CompletableFuture` counterpart with an `Async` suffix. Attributes and filters are passed as `Map<String, ?>` with literal API field names; caller input is never mutated.
 
@@ -145,6 +145,8 @@ OAuth access tokens work only on the resources an app's scopes cover; elsewhere 
 | `ideaIssues.create`, `ideaIssues.refresh`, `ideaIssues.unlink` | Yes with `write_ideas` scope; controlling links also need `publish_feedback` for refresh and unlink |
 | `ideaIssues.update` | Yes with `publish_feedback` scope |
 | `ideaIssues.statusEvent` | Yes with `write_ideas` scope on a token issued to the linked provider application's Gist OAuth grant; controlling links also need `publish_feedback` |
+| `insights.list`, `insights.find` | Yes with `read_insights` scope |
+| `insights.create`, `insights.update` | Yes with `write_insights` scope |
 | `client.tokenInfo` | Yes, with any valid token |
 | Subscription types, segments, forms, campaigns, companies, company properties, notes, pipelines, stages, deals, articles, collections, help center contents, article redirects, assets, news and ecommerce | No: API key only |
 
@@ -805,6 +807,81 @@ JsonNode unlinked = client.ideaIssues().unlink(42, 8, Map.of("confirm", true));
 
 `ideaIssues.update(ideaId, issueId, attrs)` sends one `PATCH /ideas/{idea_id}/issues/{issue_id}` with literal flat `sync` and `confirm` attributes (for example `sync: false`, explicit `confirm: true`) and requires `publish_feedback` or a full API key; read-only keys get `403`. The SDK never infers `sync` or `confirm` and performs no local business validation beyond IDs and request construction. `ideaIssues.refresh(ideaId, issueId)` sends a bodyless `POST /ideas/{idea_id}/issues/{issue_id}/refresh` with no attributes, query, body or `Content-Type` and requires `write_ideas` (or a full API key); a controlling link also needs `publish_feedback`. `ideaIssues.statusEvent(ideaId, issueId, attrs)` sends the flat event (`delivery_id`, Unix-second `timestamp` within 300 seconds, `external_id`, `state_type`) to `POST /ideas/{idea_id}/issues/{issue_id}/status`, returns the complete accepted object with `accepted: true` unchanged (including duplicate completed deliveries), and requires an OAuth token issued to the linked provider application's Gist OAuth grant with `write_ideas`; workspace API keys and other OAuth applications get `403`, and controlling links also need `publish_feedback`. Reuse the same delivery ID and timestamp on any explicit retry; the SDK never generates a fresh event or confirmation. `ideaIssues.unlink(ideaId, issueId, attrs)` sends `DELETE /ideas/{idea_id}/issues/{issue_id}` with `confirm` in the JSON body, never in the query string, and requires `write_ideas` plus `publish_feedback` for controlling links. Update, refresh and unlink return the complete issues response unchanged; status events validate the `accepted` marker. These four operations are never retried after an uncertain response, read timeout, reset or 5xx; 429 retries still apply with the same body. Every call has an `Async` counterpart returning `CompletableFuture`.
 
+## Insights
+
+```java
+// List Feedback insights with filters and paging; total_count stays on the wire
+Page insights = client.insights().list(Map.of(
+    "q", "Export report",
+    "origin", "external",
+    "source_name", "Support call",
+    "kind", "asked",
+    "idea_id", 7,
+    "from", "2026-01-01",
+    "to", "2026-02-01",
+    "page", 1,
+    "per_page", 20));
+insights.forEach(insight -> System.out.println(insight.path("quote").asText()));
+Page nextInsights = insights.nextPage(); // preserves filters and omits access_token
+
+// Find one insight (unwraps the insight envelope)
+JsonNode insight = client.insights().find(42);
+
+// Capture external evidence with a caller-owned request_id
+Map<String, Object> external = new LinkedHashMap<>();
+external.put("origin", "external");
+external.put("kind", "asked");
+external.put("quote", "Export all results");
+external.put("said_at", "2026-12-01T09:00:00Z");
+external.put("source_name", "Requests");
+external.put("source_url", "https://example.org/cases/12");
+external.put("external_id", "case-12");
+external.put("idea_id", 7);
+external.put("contact_id", 9);
+external.put("request_id", "case-12");
+JsonNode captured = client.insights().create(external);
+
+// Capture a Gist conversation quote at exact zero-based offsets
+Map<String, Object> nativeQuote = new LinkedHashMap<>();
+nativeQuote.put("origin", "gist");
+nativeQuote.put("conversation_id", 42);
+nativeQuote.put("message_id", 7);
+nativeQuote.put("quote", "Export");
+nativeQuote.put("quote_start", 0);
+nativeQuote.put("quote_length", 6);
+nativeQuote.put("kind", "asked");
+nativeQuote.put("idea_id", 7);
+nativeQuote.put("request_id", "gist-1");
+JsonNode gistInsight = client.insights().create(nativeQuote);
+
+// Correct external evidence; omitted fields stay unchanged
+JsonNode updated = client.insights().update(42, Map.of(
+    "kind", "struggled",
+    "quote", "Export all rows",
+    "said_at", "2026-12-02T10:00:00Z",
+    "source_name", "Support call",
+    "source_url", "https://example.org/cases/13",
+    "external_id", "case-13",
+    "contact_id", 9,
+    "idea_id", 8));
+
+// Clear the idea link and source URL with explicit JSON nulls
+Map<String, Object> clearInsight = new LinkedHashMap<>();
+clearInsight.put("idea_id", null);
+clearInsight.put("source_url", null);
+JsonNode cleared = client.insights().update(42, clearInsight);
+```
+
+`insights.list` sends `GET /insights` and returns a `Page` of `insights` records with `pages` metadata. Filters `q`, `origin` (`gist`/`external`), `source_name`, `kind` (`asked`/`struggled`), `idea_id`, inclusive workspace-date `from`/`to` (`YYYY-MM-DD`), `page` and `per_page` (max 60) stay on `nextPage()`/`nextPageAsync()`/`autoPagingIterable()` links; `total_count` stays on the wire outside the page wrapper. `nextPage()` never prefetches, follows links on the configured base URL only (foreign hosts resolve to `base_url`, unsupported schemes raise `Error` before another request), and `autoPagingIterable()` stops when a next link repeats.
+
+`insights.find(id)` sends `GET /insights/{id}` and unwraps `insight`, preserving every field including explicit `null`s, `idea_id`, `contact_id` and `found_by_ai`. Path IDs are validated locally and percent-encoded once.
+
+`insights.create(attrs)` sends one `POST /insights` with the literal flat attributes and unwraps `insight`. External evidence sends `origin: "external"`, `kind`, `quote`, `said_at` (RFC 3339) plus nullable `source_name`, `source_url`, `external_id`, `contact_id` and optional `idea_id`; Gist evidence sends `origin: "gist"`, `conversation_id`, `message_id`, exact `quote`, integer `quote_start` (including `0`) and `quote_length` with optional `idea_id`. `request_id` is a caller-owned idempotency key sent verbatim and never generated; reuse it with the same payload to replay safely. External capture is disabled by default, and validation failures, disabled capture, missing or hidden targets and payload conflicts surface as typed server errors without local business validation.
+
+`insights.update(id, attrs)` sends one `PATCH /insights/{id}` with a flat subset of `kind`, `quote`, `said_at`, `contact_id`, `source_name`, `source_url`, `external_id` and `idea_id` (no `origin`, `request_id` or native keys) and unwraps `insight`. An explicit JSON `null` for `idea_id` clears the link and, for external insights, `null` `source_url`, `source_name`, `external_id` or `contact_id` clear those fields; omitting a field preserves it. Use a mutable map such as `LinkedHashMap` when a body needs a `null` value because `Map.of` rejects nulls; Gist-origin insights accept only `kind` and `idea_id`.
+
+Lists and finds require `read_insights` (or a workspace API key; read-only keys may read) and follow the shared GET retry rules. Creates and updates require `write_insights` and a full API key or OAuth token; read-only keys, tokens without the scope or teammates without Feedback permission get `403` (`PermissionError`), invalid credentials get `401` (`AuthenticationError`), missing, foreign or hidden insights and disabled external capture get `404` (`NotFoundError` `Couldn't find Insight`), validation failures get `422` (`UnprocessableEntityError`), and reusing a `request_id` with a different payload or a different key on the same Gist span gets plain `ApiError` with status `409`, code `not_unique`, field `request_id` and message `Request already used`. Writes are never retried after an uncertain response, read timeout, reset or 5xx; 429 and pre-connection retries apply. Every call has an `Async` counterpart returning `CompletableFuture`.
+
 ## Assets
 
 ```java
@@ -1081,7 +1158,7 @@ From the SDK checkout, with a JDK 11+ and Maven on `PATH`:
 mvn clean verify
 ```
 
-This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 169 operations in both synchronous and `Async` form and 520 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
+This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 173 operations in both synchronous and `Async` form and 528 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
 
 ```sh
 scripts/parity
