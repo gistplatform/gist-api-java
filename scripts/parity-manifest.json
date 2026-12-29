@@ -1,5 +1,5 @@
 {
-  "contract_sha256": "2bd3bf8a26fd5d2419e35e1a48db85630da11658040b51275ac384823f0edd52",
+  "contract_sha256": "1d0aad24203880593345639da587ffaedcfbe02b175375dd1ab5e4aa74e52462",
   "operations": [
     "client.token_info",
     "contacts.list",
@@ -188,7 +188,8 @@
     "posts.publish",
     "posts.unpublish",
     "posts.status_preview",
-    "posts.change_status"
+    "posts.change_status",
+    "news_items.shipping_preview"
   ],
   "cases": [
     "CORE-001",
@@ -748,7 +749,9 @@
     "RES-423",
     "RES-424",
     "RES-425",
-    "RES-426"
+    "RES-426",
+    "RES-427",
+    "RES-428"
   ],
   "operation_tests": {
     "client.token_info": [
@@ -1314,6 +1317,9 @@
     ],
     "posts.change_status": [
       "PostsTest::changeStatusAppliesCallerApprovedChangeAndUnwrapsUpdatedPost"
+    ],
+    "news_items.shipping_preview": [
+      "NewsItemsTest::shippingPreviewOrdersIdeaIdsAndUnwrapsPreviewWithoutPublishing"
     ]
   }
 }

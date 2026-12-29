@@ -28,7 +28,7 @@ mvn --batch-mode --no-transfer-progress clean verify
 scripts/verify-consumer
 ```
 
-`mvn clean verify` runs JUnit 5 and parity checks (188 operations in each sync and async mode, 558 named cases), then attaches the sources and Javadoc JARs. `scripts/verify-consumer` installs into a fresh temporary Maven repository, checks the installed POM metadata, main JAR, sources JAR and Javadoc JAR contents, then compiles and runs a clean Java 11 consumer against loopback. The consumer checks `contacts().find(123)` and `findAsync(123)` expose numeric id `123` directly, checks ticket type, state and ticket reads plus ticket search, writes, private notes/assignment/status and ticket linking/sharing/deletion, idea reads, writes and reviewed status changes, idea issue discovery, search, linking, creation, sync, refresh, status events and unlinking, insights list, find, create, update, extract and extraction, boards and roadmap list and find, and posts list, find, create, update, preview, publish, unpublish, status preview and status change in sync and async modes, and checks two-page list iteration fetches page two only during `autoPagingIterable()`, exactly once.
+`mvn clean verify` runs JUnit 5 and parity checks (189 operations in each sync and async mode, 560 named cases), then attaches the sources and Javadoc JARs. `scripts/verify-consumer` installs into a fresh temporary Maven repository, checks the installed POM metadata, main JAR, sources JAR and Javadoc JAR contents, then compiles and runs a clean Java 11 consumer against loopback. The consumer checks `contacts().find(123)` and `findAsync(123)` expose numeric id `123` directly, checks ticket type, state and ticket reads plus ticket search, writes, private notes/assignment/status and ticket linking/sharing/deletion, idea reads, writes and reviewed status changes, idea issue discovery, search, linking, creation, sync, refresh, status events and unlinking, insights list, find, create, update, extract and extraction, boards and roadmap list and find, posts list, find, create, update, preview, publish, unpublish, status preview and status change, and news items shipping preview in sync and async modes, and checks two-page list iteration fetches page two only during `autoPagingIterable()`, exactly once.
 
 When a workspace checkout of `docs/sdk/contract.md` is available, also check the parity manifest against the contract. Adjust the path to the contract for the checkout location:
 
@@ -36,7 +36,7 @@ When a workspace checkout of `docs/sdk/contract.md` is available, also check the
 scripts/parity ../docs/sdk/contract.md
 ```
 
-`scripts/parity` reads the classes and executed-case report produced by `mvn clean verify`. Expected output ends with `PARITY OK` and `operations=188/188 sync, 188/188 async; cases=558/558`.
+`scripts/parity` reads the classes and executed-case report produced by `mvn clean verify`. Expected output ends with `PARITY OK` and `operations=189/189 sync, 189/189 async; cases=560/560`.
 
 Inspect the three JARs before release if needed:
 

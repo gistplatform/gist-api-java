@@ -63,6 +63,29 @@ public final class NewsItems extends Resource {
         () -> httpDeleteAsync(newsItemPath(newsCenterId, id), null, null, null, "message"));
   }
 
+  public JsonNode shippingPreview(Object newsCenterId, Map<String, ?> attrs) {
+    return httpPost(
+        shippingPreviewPath(newsCenterId), shippingPreviewAttributes(attrs), "preview");
+  }
+
+  public CompletableFuture<JsonNode> shippingPreviewAsync(
+      Object newsCenterId, Map<String, ?> attrs) {
+    return asyncCall(() -> httpPostAsync(
+        shippingPreviewPath(newsCenterId), shippingPreviewAttributes(attrs), "preview"));
+  }
+
+  private static String shippingPreviewPath(Object newsCenterId) {
+    return newsItemsPath(newsCenterId) + "/shipping_preview";
+  }
+
+  private static Map<String, Object> shippingPreviewAttributes(Map<String, ?> attrs) {
+    Map<String, Object> body = attributes(attrs);
+    if (body.containsKey("shipping_review")) {
+      throw new IllegalArgumentException("shipping_review is not accepted");
+    }
+    return body;
+  }
+
   private static String newsItemsPath(Object newsCenterId) {
     return path("news_centers", requireId(newsCenterId, "news_center_id"), "news_items");
   }

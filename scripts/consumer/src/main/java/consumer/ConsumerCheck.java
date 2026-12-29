@@ -74,6 +74,7 @@ public final class ConsumerCheck {
     AtomicInteger postUnpublishes = new AtomicInteger();
     AtomicInteger postStatusPreviews = new AtomicInteger();
     AtomicInteger postStatusChanges = new AtomicInteger();
+    AtomicInteger newsItemShippingPreviews = new AtomicInteger();
     String boardResponse = "{\"board\":{\"id\":3,\"name\":\"Feature requests\"}}";
     String roadmapPostResponse =
         "{\"post\":{\"id\":7,\"title\":\"Export filtered reports\","
@@ -137,6 +138,20 @@ public final class ConsumerCheck {
             + "\"body_html\":\"<p>Run exports on a schedule.</p>\","
             + "\"board_id\":3,\"assignee_id\":null},"
             + "\"votes\":8}";
+    String newsShippingPreview =
+        "{\"review\":\"shipping-review-token-3\","
+            + "\"changes\":["
+            + "{\"topic_id\":42,\"idea\":\"open\",\"next_idea\":\"shipped\","
+            + "\"post\":\"planned\",\"next_post\":\"planned\",\"state\":\"published\","
+            + "\"live_title\":\"Export reports\",\"can_update_both\":true,"
+            + "\"notification\":\"followers\",\"stops_release\":false,"
+            + "\"shared_release\":false,\"server_note\":\"kept\"},"
+            + "{\"topic_id\":57,\"idea\":\"planned\",\"next_idea\":\"shipped\","
+            + "\"post\":null,\"next_post\":null,\"state\":null,"
+            + "\"live_title\":null,\"can_update_both\":false,"
+            + "\"notification\":\"none\",\"stops_release\":false,"
+            + "\"shared_release\":false,\"server_note\":\"kept-57\"}],"
+            + "\"server_extra\":\"kept\"}";
     String insightResponse =
         "{\"insight\":{\"id\":42,\"origin\":\"external\",\"quote\":\"Export all results\","
             + "\"kind\":\"asked\",\"said_at\":\"2026-12-01T09:00:00.000Z\","
@@ -734,6 +749,20 @@ public final class ConsumerCheck {
         respond(exchange, 200, "{\"post\":" + draftPost + "}");
       } else {
         respond(exchange, 404, "{\"errors\":[\"unexpected posts request\"]}");
+      }
+    });
+    server.createContext("/news_centers/3/news_items/shipping_preview", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("POST".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && "{\"idea_ids\":[42,57],\"ship_posts_on_publish\":false}".equals(body)) {
+        newsItemShippingPreviews.incrementAndGet();
+        respond(exchange, 200,
+            "{\"preview\":" + newsShippingPreview + ",\"outer\":\"ignored\"}");
+      } else {
+        respond(exchange, 404,
+            "{\"errors\":[\"unexpected news shipping preview request\"]}");
       }
     });
     server.start();
@@ -1438,6 +1467,31 @@ public final class ConsumerCheck {
         check(postStatusChanges.get() == 2,
             "expected two POST /posts/8/change_status requests, got "
                 + postStatusChanges.get());
+        Map<String, Object> shippingAttrs = new LinkedHashMap<>();
+        shippingAttrs.put("idea_ids", List.of(42, 57));
+        shippingAttrs.put("ship_posts_on_publish", false);
+        JsonNode shippingPreview = client.newsItems().shippingPreview(3, shippingAttrs);
+        check("shipping-review-token-3".equals(shippingPreview.path("review").asText())
+                && shippingPreview.path("changes").size() == 2
+                && shippingPreview.path("changes").get(0).path("topic_id").asInt() == 42
+                && shippingPreview.path("changes").get(1).path("topic_id").asInt() == 57
+                && "kept".equals(
+                    shippingPreview.path("changes").get(0).path("server_note").asText())
+                && "kept".equals(shippingPreview.path("server_extra").asText())
+                && !shippingPreview.has("preview")
+                && !shippingPreview.has("outer"),
+            "newsItems.shippingPreview returned " + shippingPreview);
+        JsonNode shippingPreviewAsync =
+            client.newsItems().shippingPreviewAsync(3, shippingAttrs)
+                .get(5, TimeUnit.SECONDS);
+        check("shipping-review-token-3".equals(shippingPreviewAsync.path("review").asText())
+                && shippingPreviewAsync.path("changes").size() == 2
+                && shippingPreviewAsync.path("changes").get(1).path("topic_id").asInt() == 57
+                && !shippingPreviewAsync.has("preview"),
+            "newsItems.shippingPreviewAsync returned " + shippingPreviewAsync);
+        check(newsItemShippingPreviews.get() == 2,
+            "expected two POST /news_centers/3/news_items/shipping_preview requests, got "
+                + newsItemShippingPreviews.get());
       }
       System.out.println("CONSUMER CHECK OK: id=123 sync/async, ticket reads, search, writes, "
           + "activity, linking and deletion, ideas reads, writes and reviewed status changes, "
@@ -1445,7 +1499,8 @@ public final class ConsumerCheck {
           + "and unlinking sync/async, insights list, find, create, update, extract and "
           + "extraction sync/async, boards list and find sync/async, roadmap list and find "
           + "sync/async, posts list, find, create, update, preview, publish, unpublish, "
-          + "status preview and status change sync/async, lazy page two "
+          + "status preview and status change sync/async, news items shipping preview "
+          + "sync/async, lazy page two "
           + "fetched once, java=" + System.getProperty("java.version"));
     } finally {
       server.stop(0);

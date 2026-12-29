@@ -146,6 +146,9 @@ class ParityCheckerTest {
     assertOperation(
         discovery, "posts.change_status", "com.getgist.api.Posts", "changeStatus", 1);
     assertOperation(
+        discovery, "news_items.shipping_preview", "com.getgist.api.NewsItems",
+        "shippingPreview", 1);
+    assertOperation(
         discovery, "conversations.convert_to_ticket", "com.getgist.api.Conversations",
         "convertToTicket", 1);
     assertOperation(discovery, "contact_notes.list", "com.getgist.api.Notes", "list", 2);
@@ -174,7 +177,7 @@ class ParityCheckerTest {
     String report = result.render();
     assertTrue(report.contains("PARITY OK"), report);
     assertTrue(
-        report.contains("SUMMARY: operations=188/188 sync, 188/188 async; cases=558/558"),
+        report.contains("SUMMARY: operations=189/189 sync, 189/189 async; cases=560/560"),
         report);
     assertTrue(report.contains("contacts.list | class=com.getgist.api.Contacts"), report);
     assertTrue(report.contains("CORE-001 | tests=case_CORE_001()"), report);
@@ -311,6 +314,27 @@ class ParityCheckerTest {
             "untested operation mapping: posts.change_status"),
         untestedPublication.render());
 
+    ObjectNode missingShippingPreviewMapping = loadManifestNode();
+    ((ObjectNode) missingShippingPreviewMapping.get("operation_tests"))
+        .remove("news_items.shipping_preview");
+    Path shippingPreviewManifest =
+        tempDir.resolve("missing-shipping-preview-mapping-manifest.json");
+    Path shippingPreviewExecuted =
+        tempDir.resolve("missing-shipping-preview-mapping-executed.json");
+    writeJson(shippingPreviewManifest, missingShippingPreviewMapping);
+    writeJson(shippingPreviewExecuted, validExecuted(missingShippingPreviewMapping));
+    ParityChecker.Result untestedShippingPreview =
+        ParityChecker.check(
+            projectRoot(),
+            projectRoot().resolve("target").resolve("classes"),
+            shippingPreviewManifest,
+            shippingPreviewExecuted,
+            null);
+    assertTrue(
+        untestedShippingPreview.render().contains(
+            "untested operation mapping: news_items.shipping_preview"),
+        untestedShippingPreview.render());
+
     ObjectNode incompleteManifest = loadManifestNode();
     ArrayNode cases = (ArrayNode) incompleteManifest.get("cases");
     for (int i = cases.size() - 1; i >= 0; i--) {
@@ -340,7 +364,7 @@ class ParityCheckerTest {
           "RES-320", "RES-328", "RES-338", "RES-340", "RES-346", "RES-354", "RES-362",
           "RES-374", "RES-380", "RES-388", "RES-396", "RES-400", "RES-402", "RES-404",
           "RES-406", "RES-408", "RES-410", "RES-412", "RES-414", "RES-416",
-          "RES-418", "RES-420", "RES-422", "RES-424", "RES-426"
+          "RES-418", "RES-420", "RES-422", "RES-424", "RES-426", "RES-428"
         }) {
       ObjectNode manifest = loadManifestNode();
       ArrayNode cases = (ArrayNode) manifest.get("cases");
@@ -370,7 +394,7 @@ class ParityCheckerTest {
     ArrayNode replacedCases = (ArrayNode) replaced.get("cases");
     for (int i = replacedCases.size() - 1; i >= 0; i--) {
       if ("RES-320".equals(replacedCases.get(i).asText())) {
-        replacedCases.set(i, "RES-427");
+        replacedCases.set(i, "RES-429");
       }
     }
     Path replacedManifest = tempDir.resolve("replaced-slice-manifest.json");
@@ -386,7 +410,7 @@ class ParityCheckerTest {
             null);
     assertFalse(replacedResult.ok, replacedResult.render());
     assertTrue(replacedResult.render().contains("RES-320"), replacedResult.render());
-    assertTrue(replacedResult.render().contains("unexpected cases: RES-427"), replacedResult.render());
+    assertTrue(replacedResult.render().contains("unexpected cases: RES-429"), replacedResult.render());
   }
 
   @Test
@@ -1335,6 +1359,49 @@ class ParityCheckerTest {
     assertTrue(
         mismatchedPublicationsReport.contains("overload parity mismatch"),
         mismatchedPublicationsReport);
+
+    String newsItemsClient =
+        "package com.getgist.api; public class GistClient {"
+            + " public NewsItems newsItems() { return null; } }";
+    String syncOnlyShippingPreview =
+        "package com.getgist.api; public class NewsItems {"
+            + " public Object shippingPreview(Object newsCenterId, java.util.Map<String, ?> attrs) {"
+            + " return null; } }";
+    Path shippingPreviewClasses =
+        compileFixture(
+            tempDir.resolve("missing-shipping-preview-async"),
+            mapOf("GistClient", newsItemsClient, "NewsItems", syncOnlyShippingPreview));
+    ParityChecker.DiscoveryResult missingShippingPreviewAsync =
+        ParityChecker.discoverOperations(
+            shippingPreviewClasses, List.of("news_items.shipping_preview"));
+    String missingShippingPreviewReport = missingShippingPreviewAsync.render();
+    assertTrue(
+        missingShippingPreviewReport.contains("news_items.shipping_preview"),
+        missingShippingPreviewReport);
+    assertTrue(
+        missingShippingPreviewReport.contains("shippingPreviewAsync"),
+        missingShippingPreviewReport);
+
+    String mismatchedShippingPreview =
+        "package com.getgist.api; public class NewsItems {"
+            + " public Object shippingPreview(Object newsCenterId, java.util.Map<String, ?> attrs) {"
+            + " return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> shippingPreviewAsync("
+            + " Object newsCenterId) { return null; } }";
+    Path shippingPreviewMismatchClasses =
+        compileFixture(
+            tempDir.resolve("mismatched-shipping-preview"),
+            mapOf("GistClient", newsItemsClient, "NewsItems", mismatchedShippingPreview));
+    ParityChecker.DiscoveryResult mismatchedShippingPreviewResult =
+        ParityChecker.discoverOperations(
+            shippingPreviewMismatchClasses, List.of("news_items.shipping_preview"));
+    String mismatchedShippingPreviewReport = mismatchedShippingPreviewResult.render();
+    assertTrue(
+        mismatchedShippingPreviewReport.contains("news_items.shipping_preview"),
+        mismatchedShippingPreviewReport);
+    assertTrue(
+        mismatchedShippingPreviewReport.contains("overload parity mismatch"),
+        mismatchedShippingPreviewReport);
   }
 
   @Test

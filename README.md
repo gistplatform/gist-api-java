@@ -1,6 +1,6 @@
 # gist-api-java
 
-A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents, article redirects, ticket types, ticket states, tickets, ticket writes, private ticket activity and ticket linking, sharing and deletion, ideas and reviewed idea status changes, idea issue discovery, linking, creation, sync, refresh, status events and unlinking, insight listing, capture and edits, transcript extraction and retrieval, feedback boards, public roadmap, private posts with reviewed publishing and status changes, news, file uploads and ecommerce.
+A Java 11+ client for the [Gist API](https://developers.getgist.com/): contacts, conversations, companies, notes, deals and pipelines, events, tags, subscription types, segments, forms, campaigns, teams and teammates, help center articles, collections, help center contents, article redirects, ticket types, ticket states, tickets, ticket writes, private ticket activity and ticket linking, sharing and deletion, ideas and reviewed idea status changes, idea issue discovery, linking, creation, sync, refresh, status events and unlinking, insight listing, capture and edits, transcript extraction and retrieval, feedback boards, public roadmap, private posts with reviewed publishing and status changes, news with shipping previews, file uploads and ecommerce.
 
 Resource methods return Jackson `JsonNode` values: the API's JSON with its outer wrapper removed where the resource method identifies one. List methods return a `Page` (see [Pagination](#pagination)). Every synchronous operation has a `CompletableFuture` counterpart with an `Async` suffix. Attributes and filters are passed as `Map<String, ?>` with literal API field names; caller input is never mutated.
 
@@ -123,7 +123,7 @@ The HTTP client does not follow redirects or perform hidden transport retries; t
 
 ## Authentication
 
-Use an API key from the Gist dashboard: [Settings → API key](https://app.getgist.com/projects/_/settings/api-key). Full API keys work on every endpoint. Read-only API keys allow GET requests (except `posts.list` and `posts.find`, which they deny with `403`) and the allowlisted POST searches `conversations.search`, `tickets.search` and `ideaIssues.search`; POST, PATCH and DELETE calls outside the server allowlist (including `contacts.batchCreate`, `assets.upload`, `posts.create`, `posts.update`, `posts.preview`, `posts.publish`, `posts.unpublish`, `posts.statusPreview`, `posts.changeStatus`, tag writes and `conversations.untag`) return `403` (`PermissionError`).
+Use an API key from the Gist dashboard: [Settings → API key](https://app.getgist.com/projects/_/settings/api-key). Full API keys work on every endpoint. Read-only API keys allow GET requests (except `posts.list` and `posts.find`, which they deny with `403`) and the allowlisted POST searches `conversations.search`, `tickets.search` and `ideaIssues.search`; POST, PATCH and DELETE calls outside the server allowlist (including `contacts.batchCreate`, `assets.upload`, `posts.create`, `posts.update`, `posts.preview`, `posts.publish`, `posts.unpublish`, `posts.statusPreview`, `posts.changeStatus`, `newsItems.shippingPreview`, tag writes and `conversations.untag`) return `403` (`PermissionError`).
 
 OAuth access tokens work only on the resources an app's scopes cover; elsewhere the API returns `401` (`AuthenticationError`). The SDK only sends the bearer token; OAuth grants and token refresh are outside the SDK.
 
@@ -1046,9 +1046,20 @@ client.newsItems().create(1, Map.of(
 client.newsItems().update(1, 4, Map.of(
     "translations", Map.of("en", Map.of("title", "Updated reports"))));
 client.newsItems().delete(1, 4); // whole body: message
+
+// Preview shipping ordered ideas into news center 3 without publishing.
+Map<String, Object> shippingAttrs = new LinkedHashMap<>();
+shippingAttrs.put("idea_ids", List.of(42, 57));
+shippingAttrs.put("ship_posts_on_publish", false);
+JsonNode shippingPreview = client.newsItems().shippingPreview(3, shippingAttrs);
+shippingPreview.get("changes").forEach(change ->
+    System.out.println(change.get("topic_id").asInt() + " -> " + change.get("next_idea").asText()));
+// Inspect changes without logging the caller-owned review; nothing is created or published.
 ```
 
 News centers are not paginated and both news resources are API-key only. News items take the news center id first, then the item id. `list` accepts filters such as `status` (`draft`, `scheduled`, `live`, `paused` or `expired`), `label`, `order_by` and `order`; `create` requires `author_id` and locale-keyed `translations` with a title, while status defaults to draft. `cover_image_url` must be a URL returned by `assets.upload` for an uploaded JPEG, PNG or GIF. `newsItems.delete` returns the whole `{"message": ...}` body.
+
+`newsItems.shippingPreview(newsCenterId, attrs)` sends one `POST /news_centers/{news_center_id}/news_items/shipping_preview` with no query parameters or news item id and unwraps `preview`, preserving the caller-owned `review`, ordered `changes` and unknown server fields. `idea_ids` is an ordered array of 1–20 distinct positive ids (integers or decimal strings) and optional strict boolean `ship_posts_on_publish`; explicit `false` is preserved and omission stays omitted. The SDK performs no local business validation, so duplicate, empty or malformed ids and non-boolean values are sent unchanged and rejected by the server with `422` `UnprocessableEntityError` (`invalid_record`, `Invalid News shipping parameters`). `shipping_review` is rejected locally with `IllegalArgumentException` (`shipping_review is not accepted`) before I/O without mutating caller maps or lists, and is never sent. Only a full workspace API key with publish access is accepted: OAuth tokens get `401` `AuthenticationError`, and read-only keys get `403` `PermissionError` (`This API key is read only`). The call previews shipping only: it creates or publishes no news item, performs no write or follow-up request, and never infers approval or a review value; inspect `changes` without logging `review`. Local path ids reject missing, blank, `.` and `..` and are percent-encoded once. POST retries only `429` and pre-connection failures, and is never replayed after a timeout, reset or `5xx`. Every call has an `Async` counterpart returning `CompletableFuture`.
 
 ## Ecommerce
 
@@ -1284,7 +1295,7 @@ From the SDK checkout, with a JDK 11+ and Maven on `PATH`:
 mvn clean verify
 ```
 
-This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 188 operations in both synchronous and `Async` form and 558 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
+This compiles and runs the JUnit 5 and WireMock tests offline (no live API), records executed case IDs, and runs the parity check. `scripts/parity` discovers all callable resource operations and compares the checked-in manifest with the executed tests: 189 operations in both synchronous and `Async` form and 560 named contract cases. After `mvn test` or `mvn verify` (so the compiled classes and `target/executed-cases.json` exist), run it directly; pass an optional contract path to also check for drift against the contract:
 
 ```sh
 scripts/parity
