@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Manage article redirects with synchronous and asynchronous list, find, create, update and delete methods.
+
 ## 1.0.0 (2026-12-19)
 
 Initial release of the Gist API Java client (`com.getgist:gist-api:1.0.0`, package `com.getgist.api`).
@@ -7,8 +11,8 @@ Initial release of the Gist API Java client (`com.getgist:gist-api:1.0.0`, packa
 ### Added
 
 - Thread-safe `GistClient` for Java 11+ with a builder, access token validation and redaction, configurable base URL, independent open and read timeouts, and a shared retry budget.
-- Synchronous and `CompletableFuture` (`Async`) methods for all 135 Gist API operations, using literal `Map<String, ?>` attributes and query maps and returning Jackson `JsonNode` results.
-- Resources for contacts, conversations, events, tags, subscription types, segments, forms, campaigns, teams, teammates, companies, company properties, contact notes, company notes, pipelines, stages, deals, articles, collections, article redirects, assets, news centers, news items and all seven ecommerce resources, plus workspace token info.
+- Synchronous and `CompletableFuture` (`Async`) methods for all 130 Gist API operations, using literal `Map<String, ?>` attributes and query maps and returning Jackson `JsonNode` results.
+- Resources for contacts, conversations, events, tags, subscription types, segments, forms, campaigns, teams, teammates, companies, company properties, contact notes, company notes, pipelines, stages, deals, articles, collections, assets, news centers, news items and all seven ecommerce resources, plus workspace token info.
 - Single-page `Page` iteration, pagination metadata fallback, safe link following, lazy `autoPagingIterable()` and demand-driven `nextPageAsync()`, including conversation-search re-POST pagination and conversation cursor support.
 - Typed error hierarchy (`Error`, `ConnectionError`, `ApiError`, `BadRequestError`, `AuthenticationError`, `PermissionError`, `NotFoundError`, `UnprocessableEntityError`, `RateLimitError`, `ServerError`), HTTP 200 error-body handling and async failure parity.
 - Retries for 429 responses on every verb, pre-connection failures on every verb, and GET-only post-connect transport failures and 502–504 responses, with reset-aware delays, jittered backoff and a 10-second cap; hidden transport retries and redirects are disabled.
