@@ -785,7 +785,7 @@ JsonNode refreshed = client.ideaIssues().refresh(42, 7);
 
 // Alternative: submit a provider status event with a matching provider OAuth client
 Map<String, Object> statusEvent = new LinkedHashMap<>();
-statusEvent.put("delivery_id", "123e4567-e89b-12d3-a456-426614174000");
+statusEvent.put("delivery_id", java.util.UUID.randomUUID().toString());
 statusEvent.put("timestamp", System.currentTimeMillis() / 1000);
 statusEvent.put("external_id", "ext-7");
 statusEvent.put("state_type", "completed");
