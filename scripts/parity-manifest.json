@@ -1,5 +1,5 @@
 {
-  "contract_sha256": "d854ef834207afc908f679aabd2a58722ee479fb2194b84a8ab4c4492a35a67a",
+  "contract_sha256": "b8d4c827e332347ce92479536a3614d91d95e3c4718c64397dc730bcd5b082de",
   "operations": [
     "client.token_info",
     "contacts.list",
@@ -179,7 +179,11 @@
     "boards.list",
     "boards.find",
     "roadmap.list",
-    "roadmap.find"
+    "roadmap.find",
+    "posts.list",
+    "posts.find",
+    "posts.create",
+    "posts.update"
   ],
   "cases": [
     "CORE-001",
@@ -721,7 +725,15 @@
     "RES-405",
     "RES-406",
     "RES-407",
-    "RES-408"
+    "RES-408",
+    "RES-409",
+    "RES-410",
+    "RES-411",
+    "RES-412",
+    "RES-413",
+    "RES-414",
+    "RES-415",
+    "RES-416"
   ],
   "operation_tests": {
     "client.token_info": [
@@ -1260,6 +1272,18 @@
     ],
     "roadmap.find": [
       "RoadmapTest::findFetchesLiveRoadmapPostByPublicPostIdAndUnwrapsPostEnvelope"
+    ],
+    "posts.list": [
+      "PostsTest::listFiltersPrivatePostsByStateAndIdeaIdAndReturnsPostsPage"
+    ],
+    "posts.find": [
+      "PostsTest::findFetchesDraftPostByIdAndUnwrapsPostEnvelope"
+    ],
+    "posts.create": [
+      "PostsTest::createCreatesDraftFromIdeaIdAndUnwrapsPostEnvelope"
+    ],
+    "posts.update": [
+      "PostsTest::updateReplacesFullVersionedDraftAndUnwrapsPostEnvelope"
     ]
   }
 }

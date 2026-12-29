@@ -65,12 +65,30 @@ public final class ConsumerCheck {
     AtomicInteger boardFinds = new AtomicInteger();
     AtomicInteger roadmapLists = new AtomicInteger();
     AtomicInteger roadmapFinds = new AtomicInteger();
+    AtomicInteger postLists = new AtomicInteger();
+    AtomicInteger postFinds = new AtomicInteger();
+    AtomicInteger postCreates = new AtomicInteger();
+    AtomicInteger postUpdates = new AtomicInteger();
     String boardResponse = "{\"board\":{\"id\":3,\"name\":\"Feature requests\"}}";
     String roadmapPostResponse =
         "{\"post\":{\"id\":7,\"title\":\"Export filtered reports\","
             + "\"body_html\":\"<p>Download the selected rows.</p>\","
             + "\"board_id\":3,\"status\":\"planned\",\"votes\":12,"
             + "\"published_at\":\"2026-12-20T10:00:00.000Z\"}}";
+    String draftPost =
+        "{\"id\":7,\"idea_id\":42,\"state\":\"draft\",\"version\":2,"
+            + "\"status\":\"planned\","
+            + "\"draft\":{\"title\":\"Export filtered report\","
+            + "\"body_html\":\"<p>Download the selected rows.</p>\","
+            + "\"board_id\":3,\"assignee_id\":5},"
+            + "\"live\":null,\"votes\":12}";
+    String updatedPost =
+        "{\"id\":7,\"idea_id\":42,\"state\":\"draft\",\"version\":3,"
+            + "\"status\":\"planned\","
+            + "\"draft\":{\"title\":\"Export filtered reports\","
+            + "\"body_html\":\"<p>Download the selected rows.</p>\","
+            + "\"board_id\":null,\"assignee_id\":null},"
+            + "\"live\":null,\"votes\":12}";
     String insightResponse =
         "{\"insight\":{\"id\":42,\"origin\":\"external\",\"quote\":\"Export all results\","
             + "\"kind\":\"asked\",\"said_at\":\"2026-12-01T09:00:00.000Z\","
@@ -578,6 +596,44 @@ public final class ConsumerCheck {
                 + "\"total_count\":1,\"pages\":{}}");
       } else {
         respond(exchange, 404, "{\"errors\":[\"unexpected roadmap request\"]}");
+      }
+    });
+    server.createContext("/posts/7", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      String expectedUpdate =
+          "{\"title\":\"Export filtered reports\","
+              + "\"body_html\":\"<p>Download the selected rows.</p>\","
+              + "\"board_id\":null,\"assignee_id\":null,\"version\":2}";
+      if ("GET".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null) {
+        postFinds.incrementAndGet();
+        respond(exchange, 200, "{\"post\":" + draftPost + "}");
+      } else if ("PATCH".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && expectedUpdate.equals(body)) {
+        postUpdates.incrementAndGet();
+        respond(exchange, 200, "{\"post\":" + updatedPost + "}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected post request\"]}");
+      }
+    });
+    server.createContext("/posts", exchange -> {
+      String body = new String(
+          exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+      if ("GET".equals(exchange.getRequestMethod())
+          && "state=draft&idea_id=42&page=2&per_page=20".equals(
+              exchange.getRequestURI().getRawQuery())) {
+        postLists.incrementAndGet();
+        respond(exchange, 200,
+            "{\"posts\":[" + draftPost + "],\"total_count\":1,\"pages\":{}}");
+      } else if ("POST".equals(exchange.getRequestMethod())
+          && exchange.getRequestURI().getRawQuery() == null
+          && "{\"idea_id\":42}".equals(body)) {
+        postCreates.incrementAndGet();
+        respond(exchange, 200, "{\"post\":" + draftPost + "}");
+      } else {
+        respond(exchange, 404, "{\"errors\":[\"unexpected posts request\"]}");
       }
     });
     server.start();
@@ -1137,13 +1193,73 @@ public final class ConsumerCheck {
             "roadmap.findAsync returned " + roadmapPostAsync);
         check(roadmapFinds.get() == 2,
             "expected two GET /roadmap/7 requests, got " + roadmapFinds.get());
+        Map<String, Object> postQuery = new LinkedHashMap<>();
+        postQuery.put("state", "draft");
+        postQuery.put("idea_id", 42);
+        postQuery.put("page", 2);
+        postQuery.put("per_page", 20);
+        Page posts = client.posts().list(postQuery);
+        check(posts.size() == 1 && posts.get(0).path("id").asInt() == 7
+                && "draft".equals(posts.get(0).path("state").asText()),
+            "posts.list returned " + posts.records());
+        Page postsAsync = client.posts().listAsync(postQuery)
+            .get(5, TimeUnit.SECONDS);
+        check(postsAsync.size() == 1 && postsAsync.get(0).path("id").asInt() == 7,
+            "posts.listAsync returned " + postsAsync.records());
+        check(postLists.get() == 2,
+            "expected two GET /posts requests, got " + postLists.get());
+        JsonNode post = client.posts().find(7);
+        check(post.path("id").asInt() == 7
+                && "draft".equals(post.path("state").asText())
+                && post.path("live").isNull()
+                && !post.has("post"),
+            "posts.find returned " + post);
+        JsonNode postAsync = client.posts().findAsync(7).get(5, TimeUnit.SECONDS);
+        check(postAsync.path("id").asInt() == 7 && !postAsync.has("post"),
+            "posts.findAsync returned " + postAsync);
+        check(postFinds.get() == 2,
+            "expected two GET /posts/7 requests, got " + postFinds.get());
+        Map<String, Object> ideaAttrs = new LinkedHashMap<>();
+        ideaAttrs.put("idea_id", 42);
+        JsonNode createdPost = client.posts().create(ideaAttrs);
+        check(createdPost.path("id").asInt() == 7
+                && "draft".equals(createdPost.path("state").asText())
+                && !createdPost.has("post"),
+            "posts.create returned " + createdPost);
+        JsonNode createdPostAsync = client.posts().createAsync(ideaAttrs)
+            .get(5, TimeUnit.SECONDS);
+        check(createdPostAsync.path("id").asInt() == 7 && !createdPostAsync.has("post"),
+            "posts.createAsync returned " + createdPostAsync);
+        check(postCreates.get() == 2,
+            "expected two POST /posts requests, got " + postCreates.get());
+        Map<String, Object> draftAttrs = new LinkedHashMap<>();
+        draftAttrs.put("title", "Export filtered reports");
+        draftAttrs.put("body_html", "<p>Download the selected rows.</p>");
+        draftAttrs.put("board_id", null);
+        draftAttrs.put("assignee_id", null);
+        draftAttrs.put("version", 2);
+        JsonNode updated = client.posts().update(7, draftAttrs);
+        check(updated.path("version").asInt() == 3
+                && updated.path("draft").path("board_id").isNull()
+                && updated.path("draft").path("assignee_id").isNull()
+                && !updated.has("post"),
+            "posts.update returned " + updated);
+        JsonNode updatedAsync = client.posts().updateAsync(7, draftAttrs)
+            .get(5, TimeUnit.SECONDS);
+        check(updatedAsync.path("version").asInt() == 3
+                && updatedAsync.path("draft").path("assignee_id").isNull()
+                && !updatedAsync.has("post"),
+            "posts.updateAsync returned " + updatedAsync);
+        check(postUpdates.get() == 2,
+            "expected two PATCH /posts/7 requests, got " + postUpdates.get());
       }
       System.out.println("CONSUMER CHECK OK: id=123 sync/async, ticket reads, search, writes, "
           + "activity, linking and deletion, ideas reads, writes and reviewed status changes, "
           + "idea issue discovery, search, linking, creation, sync, refresh, status events "
           + "and unlinking sync/async, insights list, find, create, update, extract and "
           + "extraction sync/async, boards list and find sync/async, roadmap list and find "
-          + "sync/async, lazy page two fetched once, java=" + System.getProperty("java.version"));
+          + "sync/async, posts list, find, create and update sync/async, lazy page two "
+          + "fetched once, java=" + System.getProperty("java.version"));
     } finally {
       server.stop(0);
     }

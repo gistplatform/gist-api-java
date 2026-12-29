@@ -134,6 +134,10 @@ class ParityCheckerTest {
     assertOperation(discovery, "boards.find", "com.getgist.api.Boards", "find", 1);
     assertOperation(discovery, "roadmap.list", "com.getgist.api.Roadmap", "list", 2);
     assertOperation(discovery, "roadmap.find", "com.getgist.api.Roadmap", "find", 1);
+    assertOperation(discovery, "posts.list", "com.getgist.api.Posts", "list", 2);
+    assertOperation(discovery, "posts.find", "com.getgist.api.Posts", "find", 1);
+    assertOperation(discovery, "posts.create", "com.getgist.api.Posts", "create", 1);
+    assertOperation(discovery, "posts.update", "com.getgist.api.Posts", "update", 1);
     assertOperation(
         discovery, "conversations.convert_to_ticket", "com.getgist.api.Conversations",
         "convertToTicket", 1);
@@ -163,7 +167,7 @@ class ParityCheckerTest {
     String report = result.render();
     assertTrue(report.contains("PARITY OK"), report);
     assertTrue(
-        report.contains("SUMMARY: operations=179/179 sync, 179/179 async; cases=540/540"),
+        report.contains("SUMMARY: operations=183/183 sync, 183/183 async; cases=548/548"),
         report);
     assertTrue(report.contains("contacts.list | class=com.getgist.api.Contacts"), report);
     assertTrue(report.contains("CORE-001 | tests=case_CORE_001()"), report);
@@ -265,6 +269,23 @@ class ParityCheckerTest {
         untestedBoards.render().contains("untested operation mapping: boards.list"),
         untestedBoards.render());
 
+    ObjectNode missingPostsMapping = loadManifestNode();
+    ((ObjectNode) missingPostsMapping.get("operation_tests")).remove("posts.update");
+    Path postsManifest = tempDir.resolve("missing-posts-mapping-manifest.json");
+    Path postsExecuted = tempDir.resolve("missing-posts-mapping-executed.json");
+    writeJson(postsManifest, missingPostsMapping);
+    writeJson(postsExecuted, validExecuted(missingPostsMapping));
+    ParityChecker.Result untestedPosts =
+        ParityChecker.check(
+            projectRoot(),
+            projectRoot().resolve("target").resolve("classes"),
+            postsManifest,
+            postsExecuted,
+            null);
+    assertTrue(
+        untestedPosts.render().contains("untested operation mapping: posts.update"),
+        untestedPosts.render());
+
     ObjectNode incompleteManifest = loadManifestNode();
     ArrayNode cases = (ArrayNode) incompleteManifest.get("cases");
     for (int i = cases.size() - 1; i >= 0; i--) {
@@ -293,7 +314,7 @@ class ParityCheckerTest {
         new String[] {
           "RES-320", "RES-328", "RES-338", "RES-340", "RES-346", "RES-354", "RES-362",
           "RES-374", "RES-380", "RES-388", "RES-396", "RES-400", "RES-402", "RES-404",
-          "RES-406", "RES-408"
+          "RES-406", "RES-408", "RES-410", "RES-412", "RES-414", "RES-416"
         }) {
       ObjectNode manifest = loadManifestNode();
       ArrayNode cases = (ArrayNode) manifest.get("cases");
@@ -323,7 +344,7 @@ class ParityCheckerTest {
     ArrayNode replacedCases = (ArrayNode) replaced.get("cases");
     for (int i = replacedCases.size() - 1; i >= 0; i--) {
       if ("RES-320".equals(replacedCases.get(i).asText())) {
-        replacedCases.set(i, "RES-409");
+        replacedCases.set(i, "RES-417");
       }
     }
     Path replacedManifest = tempDir.resolve("replaced-slice-manifest.json");
@@ -339,7 +360,7 @@ class ParityCheckerTest {
             null);
     assertFalse(replacedResult.ok, replacedResult.render());
     assertTrue(replacedResult.render().contains("RES-320"), replacedResult.render());
-    assertTrue(replacedResult.render().contains("unexpected cases: RES-409"), replacedResult.render());
+    assertTrue(replacedResult.render().contains("unexpected cases: RES-417"), replacedResult.render());
   }
 
   @Test
@@ -1157,6 +1178,64 @@ class ParityCheckerTest {
     assertTrue(
         mismatchedRoadmapReport.contains("overload parity mismatch"),
         mismatchedRoadmapReport);
+
+    String postsClient =
+        "package com.getgist.api; public class GistClient {"
+            + " public Posts posts() { return null; } }";
+    String syncOnlyPosts =
+        "package com.getgist.api; public class Posts {"
+            + " public Object list() { return null; }"
+            + " public Object list(java.util.Map<String, ?> query) { return null; }"
+            + " public Object find(Object id) { return null; }"
+            + " public Object create(java.util.Map<String, ?> attrs) { return null; }"
+            + " public Object update(Object id, java.util.Map<String, ?> attrs) { return null; } }";
+    Path postsClasses =
+        compileFixture(
+            tempDir.resolve("missing-posts-async"),
+            mapOf("GistClient", postsClient, "Posts", syncOnlyPosts));
+    List<String> postsOperations =
+        List.of("posts.list", "posts.find", "posts.create", "posts.update");
+    ParityChecker.DiscoveryResult missingPostsAsync =
+        ParityChecker.discoverOperations(postsClasses, postsOperations);
+    String missingPostsReport = missingPostsAsync.render();
+    assertTrue(missingPostsReport.contains("posts.list"), missingPostsReport);
+    assertTrue(missingPostsReport.contains("listAsync"), missingPostsReport);
+    assertTrue(missingPostsReport.contains("posts.find"), missingPostsReport);
+    assertTrue(missingPostsReport.contains("findAsync"), missingPostsReport);
+    assertTrue(missingPostsReport.contains("posts.create"), missingPostsReport);
+    assertTrue(missingPostsReport.contains("createAsync"), missingPostsReport);
+    assertTrue(missingPostsReport.contains("posts.update"), missingPostsReport);
+    assertTrue(missingPostsReport.contains("updateAsync"), missingPostsReport);
+
+    String mismatchedPosts =
+        "package com.getgist.api; public class Posts {"
+            + " public Object list() { return null; }"
+            + " public Object list(java.util.Map<String, ?> query) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> listAsync() {"
+            + " return null; }"
+            + " public Object find(Object id) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> findAsync() {"
+            + " return null; }"
+            + " public Object create(java.util.Map<String, ?> attrs) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> createAsync() {"
+            + " return null; }"
+            + " public Object update(Object id, java.util.Map<String, ?> attrs) { return null; }"
+            + " public java.util.concurrent.CompletableFuture<Object> updateAsync("
+            + " Object id) { return null; } }";
+    Path postsMismatchClasses =
+        compileFixture(
+            tempDir.resolve("mismatched-posts"),
+            mapOf("GistClient", postsClient, "Posts", mismatchedPosts));
+    ParityChecker.DiscoveryResult mismatchedPostsResult =
+        ParityChecker.discoverOperations(postsMismatchClasses, postsOperations);
+    String mismatchedPostsReport = mismatchedPostsResult.render();
+    assertTrue(mismatchedPostsReport.contains("posts.list"), mismatchedPostsReport);
+    assertTrue(mismatchedPostsReport.contains("posts.find"), mismatchedPostsReport);
+    assertTrue(mismatchedPostsReport.contains("posts.create"), mismatchedPostsReport);
+    assertTrue(mismatchedPostsReport.contains("posts.update"), mismatchedPostsReport);
+    assertTrue(
+        mismatchedPostsReport.contains("overload parity mismatch"),
+        mismatchedPostsReport);
   }
 
   @Test
