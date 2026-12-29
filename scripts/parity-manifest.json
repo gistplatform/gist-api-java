@@ -1,5 +1,5 @@
 {
-  "contract_sha256": "09d6832a6c626f3321af1d464127dc929ef0f51aa328d7537eaea364de77e0dc",
+  "contract_sha256": "e72945d0b6a8fc023cbb389ab0c7e91da14705e230c306d0f710c0b473607b37",
   "operations": [
     "client.token_info",
     "contacts.list",
